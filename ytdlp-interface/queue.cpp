@@ -1532,7 +1532,7 @@ void GUI::queue_setup_thumb_grid()
 	tgrid.on_group_folder_click = [this](const std::wstring &group, int x, int y)
 	{
 		auto urls {group_urls(group)};
-		std::erase_if(urls, [this](const std::wstring &u) { return bottoms.at(u).started; });
+		std::erase_if(urls, [this](const std::wstring &u) { return bottoms.at(u).started.load(); });
 		if(urls.empty())
 			return;
 		::widgets::Menu m;
