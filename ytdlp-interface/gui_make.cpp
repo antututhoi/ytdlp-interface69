@@ -1432,6 +1432,16 @@ void GUI::make_message_handlers()
 	});
 
 
+	// 69: a playlist finished loading -> its videos become separate queue items in one group
+	msg.make_before(WM_AUTO_SPLIT, [&](UINT, WPARAM wurl, LPARAM, LRESULT *)
+	{
+		std::unique_ptr<std::wstring> purl {reinterpret_cast<std::wstring*>(wurl)};
+		if(!g_exiting && bottoms.contains(*purl))
+			split_playlist(*purl, true);
+		return false;
+	});
+
+
 	msg.make_before(WM_REFRESH, [&](UINT, WPARAM wd, LPARAM, LRESULT *)
 	{
 		api::refresh_window(reinterpret_cast<nana::window>(wd));

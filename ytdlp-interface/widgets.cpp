@@ -319,7 +319,10 @@ bool Button::btn_bg::draw(nana::paint::graphics &g, const nana::color &bg,
 	default:
 		break;
 	}
-	g.round_rectangle(r, 6, 6, edge, true, fill);
+	{
+		const unsigned rad {(std::min)(r.height / 2, 18u)}; // 69 v2.20: pill shaped buttons
+		g.round_rectangle(r, rad, rad, edge, true, fill);
+	}
 
 	// 69: flat icon in the accent colour, left of the (centered) caption
 	if(owner)

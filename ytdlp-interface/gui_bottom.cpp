@@ -346,6 +346,12 @@ void GUI::gui_bottom::from_json(const nlohmann::json &j)
 		sub_format = j["sub_format"].get<std::string>();
 	if(j.contains("sub_langs"))
 		sub_langs = j["sub_langs"].get<std::string>();
+	if(j.contains("group") && j["group"].is_string())
+		group = to_wstring(j["group"].get<std::string>());
+	if(j.contains("title_en") && j["title_en"].is_string())
+		title_en = j["title_en"].get<std::string>();
+	if(j.contains("subs_touched") && j["subs_touched"].is_boolean())
+		subs_touched = j["subs_touched"];
 	if(j.contains("outfile"))
 	{
 		outfile = fs::u8path(j["outfile"].get<std::string>());
@@ -445,6 +451,12 @@ void GUI::gui_bottom::to_json(nlohmann::json &j)
 		j["sub_format"] = sub_format;
 	if(!sub_langs.empty())
 		j["sub_langs"] = sub_langs;
+	if(!group.empty())
+		j["group"] = to_utf8(group);
+	if(!title_en.empty())
+		j["title_en"] = title_en;
+	if(subs_touched)
+		j["subs_touched"] = true;
 
 	j["outpath"] = to_utf8(outpath.wstring());
 	if(quality)

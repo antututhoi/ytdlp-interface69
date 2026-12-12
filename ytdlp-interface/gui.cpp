@@ -524,9 +524,11 @@ bool GUI::process_queue_item(std::wstring url)
 		const auto &argset {bottom.argset};
 		if(bottom.com_chap == 1 && argset.find("--embed-chapters") == -1)
 			cmd += L"--embed-chapters ";
-		if(bottom.cbsubs && argset.find("--embed-subs") == -1)
+		// 69: subtitles picked on the card (or picked automatically) are embedded even when the checkbox is off
+		const bool picked_subs {conf.cb_auto_subs && !bottom.sub_langs.empty() && !bottom.is_playlist()};
+		if((bottom.cbsubs || picked_subs) && argset.find("--embed-subs") == -1)
 			cmd += L"--embed-subs ";
-		if(bottom.cbsubs || argset.find("--embed-subs") != -1 || argset.find("--write-subs") != -1)
+		if(bottom.cbsubs || picked_subs || argset.find("--embed-subs") != -1 || argset.find("--write-subs") != -1)
 		{
 			if(!bottom.sub_format.empty())
 				cmd += L"--sub-format " + nana::to_wstring(bottom.sub_format) + L" ";
@@ -534,7 +536,7 @@ bool GUI::process_queue_item(std::wstring url)
 				cmd += L"--sub-format " + nana::to_wstring(conf.sub_format) + L" ";
 			if(!bottom.sub_langs.empty())
 				cmd += L"--sub-langs " + nana::to_wstring(bottom.sub_langs) + L" ";
-			else if(!conf.sub_format.empty())
+			else if(!conf.sub_langs.empty())
 				cmd += L"--sub-langs " + nana::to_wstring(conf.sub_langs) + L" ";
 		}
 		if(bottom.cbthumb && argset.find("--embed-thumbnail") == -1)
@@ -1914,7 +1916,14 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 				}
 			}
 			total_info_threads--;
+			if(!g_exiting && bottoms.contains(url))
+				auto_pick_subs(bottom); // 69: preferred subtitle languages (en, vi) when the video has them
 			bottom.info_thread_active = false;
+			// 69: a playlist finished loading -> add its videos to the queue as one group (main thread does it)
+			if(!g_exiting && conf.cb_auto_split && !has_data && !refresh && bottom.working_info && !bottom.is_ytchan && !bottom.is_yttab &&
+				(bottom.is_ytplaylist || bottom.is_gen_playlist || bottom.is_bcplaylist || bottom.is_scplaylist) &&
+				!bottom.playlist_info.empty() && !bottom.playlist_selection.empty())
+				PostMessage(hwnd, WM_AUTO_SPLIT, reinterpret_cast<WPARAM>(new std::wstring {url}), 0);
 			if(!g_exiting && bottom.working_info && bottom.info_thread.joinable())
 			{
 				bottom.info_thread.detach();
@@ -1963,6 +1972,20 @@ bool GUI::apply_theme(bool dark)
 			def.contrast(conf.contrast, false);
 			theme::make_light(def);
 		}
+	}
+
+	// 69: the accent colour (settings) for highlights, selection, icons and progress
+	if(!conf.accent.empty())
+	{
+		try
+		{
+			const nana::color ac {conf.accent};
+			theme::nimbus = ac;
+			theme::lbselfg = dark ? ac : ac.blend(nana::colors::black, .25);
+			if(dark)
+				theme::path_link_fg = ac;
+		}
+		catch(...) {}
 	}
 
 	const auto &text {outbox.current_buffer()};

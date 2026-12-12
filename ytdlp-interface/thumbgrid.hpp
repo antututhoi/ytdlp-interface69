@@ -4,6 +4,10 @@
 #include <algorithm>
 #include <memory>
 #include <map>
+#include <set>
+#include <cmath>
+#include <cctype>
+#include <cwctype>
 #include <vector>
 #include <nana/gui.hpp>
 #include <nana/gui/drawing.hpp>
@@ -25,6 +29,8 @@
 // number of cards and the contents of each card through callbacks, and handles user actions
 // (selection, double click, context menu) through the callbacks too, so the queue listbox
 // remains the single source of truth.
+// 69 v2.20: cards are shown in sections (items without a group first, then one section per group,
+// each with a header that shows the group's folder); cards can be dragged onto a card or a header.
 class thumb_grid : public nana::panel<true>
 {
 public:
@@ -41,6 +47,11 @@ public:
 		// per-item quality button text, e.g. "Default", "1080p", "1080p > 1440p" (shown when folder_state != 0)
 		std::wstring quality;
 		bool quality_custom {false};
+		// 69 v2.20
+		std::wstring group;                                   // empty = not in a group
+		std::string orig_title;                               // original title when `title` is the English translation
+		std::vector<std::pair<std::string, std::string>> subs; // available subtitles (code, name)
+		std::set<std::string> subs_sel;                       // the ones that will be downloaded
 	};
 
 	std::function<size_t()> count;
@@ -55,6 +66,13 @@ public:
 	std::function<void(size_t, size_t)> on_folder_drop;
 	// rubber-band selection / Ctrl+A: the cards to select (additive = keep the current selection)
 	std::function<void(const std::vector<size_t> &, bool additive)> on_box_select;
+	// 69 v2.20: groups and subtitle chips
+	std::function<std::wstring(size_t)> group_of;                         // cheap: the item's group (empty = none)
+	std::function<std::wstring(const std::wstring &)> group_folder;      // the folder the group's items use
+	std::function<void(size_t, size_t)> on_card_drop;                     // card dragged onto another card
+	std::function<void(size_t, const std::wstring &)> on_group_drop;      // card dragged onto a group header
+	std::function<void(const std::wstring &, int x, int y)> on_group_folder_click, on_group_context;
+	std::function<void(size_t, int chip, int x, int y)> on_sub_click;     // chip = index into card_t::subs, -1 = "more"
 
 	thumb_grid(nana::window parent)
 	{
@@ -69,6 +87,7 @@ public:
 
 		events().mouse_move([this](const nana::arg_mouse &arg)
 		{
+			build_layout();
 			if(box_active)
 			{
 				if(!arg.is_left_button())
@@ -76,7 +95,6 @@ public:
 					end_box();
 					return;
 				}
-				// auto-scroll when dragging past the top/bottom edge
 				if(arg.pos.y < 0)
 					scroll_by(-util::scale(24));
 				else if(arg.pos.y > static_cast<int>(size().height))
@@ -88,9 +106,10 @@ public:
 			}
 			if(drag_src != npos && arg.is_left_button())
 			{
-				if(!dragging && (std::abs(arg.pos.x - drag_from.x) > util::scale(6) || std::abs(arg.pos.y - drag_from.y) > util::scale(6)))
+				if(!dragging && (std::abs(arg.pos.x - drag_from.x) > util::scale(8) || std::abs(arg.pos.y - drag_from.y) > util::scale(8)))
 				{
 					dragging = true;
+					pending_btn = npos;
 					nana::api::set_capture(*this, true);
 				}
 				if(dragging)
@@ -100,26 +119,31 @@ public:
 					else if(arg.pos.y > static_cast<int>(size().height))
 						scroll_by(util::scale(24));
 					hover = hit(arg.pos.x, arg.pos.y);
+					hover_header = drag_card ? hit_header(arg.pos.x, arg.pos.y) : std::wstring {};
 					hover_btn = npos;
+					drag_pos = arg.pos;
 					nana::api::refresh_window(*this);
 					return;
 				}
 			}
 			const auto idx {hit(arg.pos.x, arg.pos.y)};
 			const auto bidx {hit_btn(arg.pos.x, arg.pos.y)};
-			if(idx != hover || bidx != hover_btn)
+			const auto hb {hit_header_btn(arg.pos.x, arg.pos.y)};
+			if(idx != hover || bidx != hover_btn || hb != hover_hbtn)
 			{
 				hover = idx;
 				hover_btn = bidx;
+				hover_hbtn = hb;
 				nana::api::refresh_window(*this);
 			}
 		});
 
 		events().mouse_leave([this]
 		{
-			if(hover != npos || hover_btn != npos)
+			if(hover != npos || hover_btn != npos || !hover_hbtn.empty())
 			{
 				hover = hover_btn = npos;
+				hover_hbtn.clear();
 				nana::api::refresh_window(*this);
 			}
 		});
@@ -128,6 +152,7 @@ public:
 		{
 			if(!arg.is_left_button() && arg.button != nana::mouse::right_button)
 				return;
+			build_layout();
 			const auto idx {hit(arg.pos.x, arg.pos.y)};
 			if(idx != npos && on_click)
 			{
@@ -136,28 +161,42 @@ public:
 					on_click(idx, arg.ctrl, arg.shift);
 			}
 			focus();
+			pending_hbtn.clear();
 			if(arg.is_left_button() && idx != npos)
 			{
 				const auto key {hit_btn(arg.pos.x, arg.pos.y)};
-				if(key != npos && key / 2 == idx)
+				if(key != npos && key / keys_per_card == idx)
 				{
 					pending_btn = key; // acted on in mouse_up, so the menu doesn't open mid-click
-					if(key % 2 == 0)
+					if(key % keys_per_card == 0)
 					{
-						drag_src = idx; // a folder row can also be dragged onto another card
+						drag_src = idx; // a folder row can be dragged onto another card (same folder)
+						drag_card = false;
 						drag_from = arg.pos;
 					}
 				}
+				else
+				{
+					drag_src = idx; // the card itself can be dragged onto a card or a group header (same group + folder)
+					drag_card = true;
+					drag_from = arg.pos;
+				}
 			}
-			if(arg.is_left_button() && idx == npos && on_box_select)
+			if(arg.is_left_button() && idx == npos)
 			{
-				// click on empty space: start a selection box (like Explorer)
-				box_active = true;
-				box_moved = false;
-				box_additive = arg.ctrl;
-				box_origin = box_cur = {arg.pos.x, arg.pos.y + offset};
-				box_last.clear();
-				nana::api::set_capture(*this, true);
+				const auto hb {hit_header_btn(arg.pos.x, arg.pos.y)};
+				if(!hb.empty())
+					pending_hbtn = hb;
+				else if(hit_header(arg.pos.x, arg.pos.y).empty() && on_box_select)
+				{
+					// click on empty space: start a selection box (like Explorer)
+					box_active = true;
+					box_moved = false;
+					box_additive = arg.ctrl;
+					box_origin = box_cur = {arg.pos.x, arg.pos.y + offset};
+					box_last.clear();
+					nana::api::set_capture(*this, true);
+				}
 			}
 		});
 
@@ -174,6 +213,7 @@ public:
 
 		events().mouse_up([this](const nana::arg_mouse &arg)
 		{
+			build_layout();
 			if(box_active)
 			{
 				end_box();
@@ -182,17 +222,43 @@ public:
 			if(dragging)
 			{
 				const auto src {drag_src}, dst {hit(arg.pos.x, arg.pos.y)};
+				const auto header {drag_card ? hit_header(arg.pos.x, arg.pos.y) : std::wstring {}};
+				const bool was_card {drag_card};
 				dragging = false;
 				drag_src = pending_btn = npos;
+				hover_header.clear();
 				nana::api::release_capture(*this);
-				if(dst != npos && dst != src && on_folder_drop)
+				if(was_card)
+				{
+					if(!header.empty() && on_group_drop)
+						on_group_drop(src, header);
+					else if(dst != npos && dst != src && on_card_drop)
+						on_card_drop(src, dst);
+				}
+				else if(dst != npos && dst != src && on_folder_drop)
 					on_folder_drop(src, dst);
 				nana::api::refresh_window(*this);
 				return;
 			}
 			drag_src = npos;
-			if(arg.button == nana::mouse::right_button && on_context)
-				on_context(hit(arg.pos.x, arg.pos.y), arg.pos.x, arg.pos.y);
+			if(arg.button == nana::mouse::right_button)
+			{
+				const auto header {hit_header(arg.pos.x, arg.pos.y)};
+				if(!header.empty() && on_group_context)
+					on_group_context(header, arg.pos.x, arg.pos.y);
+				else if(on_context)
+					on_context(hit(arg.pos.x, arg.pos.y), arg.pos.x, arg.pos.y);
+			}
+			else if(arg.is_left_button() && !pending_hbtn.empty())
+			{
+				const auto group {pending_hbtn};
+				pending_hbtn.clear();
+				if(hit_header_btn(arg.pos.x, arg.pos.y) == group && on_group_folder_click)
+				{
+					const auto &r {header_btns.at(group)};
+					on_group_folder_click(group, r.x, r.y + static_cast<int>(r.height));
+				}
+			}
 			else if(arg.is_left_button() && pending_btn != npos)
 			{
 				const auto key {pending_btn};
@@ -201,10 +267,13 @@ public:
 				{
 					const auto &r {buttons.at(key)};
 					const int mx {r.x}, my {r.y + static_cast<int>(r.height)};
-					if(key % 2 == 0 && on_folder_click)
-						on_folder_click(key / 2, mx, my);
-					else if(key % 2 == 1 && on_quality_click)
-						on_quality_click(key / 2, mx, my);
+					const size_t idx {key / keys_per_card}, slot {key % keys_per_card};
+					if(slot == 0 && on_folder_click)
+						on_folder_click(idx, mx, my);
+					else if(slot == 1 && on_quality_click)
+						on_quality_click(idx, mx, my);
+					else if(slot >= 2 && on_sub_click)
+						on_sub_click(idx, slot == keys_per_card - 1 ? -1 : static_cast<int>(slot - 2), mx, my);
 				}
 			}
 		});
@@ -213,13 +282,15 @@ public:
 		{
 			if(!arg.is_left_button())
 				return;
+			build_layout();
 			const auto idx {hit(arg.pos.x, arg.pos.y)};
-			if(idx != npos && on_dblclick)
+			if(idx != npos && on_dblclick && hit_btn(arg.pos.x, arg.pos.y) == npos)
 				on_dblclick(idx);
 		});
 
 		events().resized([this](const nana::arg_resized &)
 		{
+			build_layout();
 			clamp_scroll();
 			nana::api::refresh_window(*this);
 		});
@@ -230,36 +301,56 @@ public:
 	// make sure the card of the given index is fully visible
 	void reveal(size_t idx)
 	{
-		const auto g {geometry()};
-		if(g.cols == 0)
+		build_layout();
+		for(const auto &s : layout)
+		{
+			if(s.header || s.idx != idx)
+				continue;
+			const int top {s.r.y}, bottom {s.r.y + static_cast<int>(s.r.height)};
+			const int view_h {static_cast<int>(size().height)};
+			const int m {util::scale(16)};
+			if(top < offset)
+				offset = std::max(0, top - m);
+			else if(bottom > offset + view_h)
+				offset = bottom - view_h + m;
+			clamp_scroll();
+			refresh();
 			return;
-		const int row {static_cast<int>(idx / g.cols)}, top {g.margin + row * (g.card_h + g.gap)}, bottom {top + g.card_h};
-		const int view_h {static_cast<int>(size().height)};
-		if(top < offset)
-			offset = std::max(0, top - g.margin);
-		else if(bottom > offset + view_h)
-			offset = bottom - view_h + g.margin;
-		clamp_scroll();
-		refresh();
+		}
 	}
 
 private:
 	static constexpr size_t npos {static_cast<size_t>(-1)};
+	static constexpr size_t keys_per_card {64}; // button key = card index * 64 + slot (0 folder, 1 quality, 2.. subtitle chips, 63 "more")
 
 	std::unique_ptr<nana::drawing> dw;
 	int offset {0};
 	size_t hover {npos}, hover_btn {npos}, pending_btn {npos};
-	// 69: dragging a folder row onto another card
+	std::wstring hover_hbtn, pending_hbtn, hover_header;
+	// 69: dragging a card (drag_card) or a card's folder row onto another card / a group header
 	size_t drag_src {npos};
-	bool dragging {false};
-	nana::point drag_from;
-	// buttons of the painted cards (widget coordinates); key = card index * 2 + (0 = folder, 1 = quality)
+	bool dragging {false}, drag_card {false};
+	nana::point drag_from, drag_pos;
+	// buttons of the painted cards (widget coordinates)
 	std::map<size_t, nana::rectangle> buttons;
+	std::map<std::wstring, nana::rectangle> header_btns; // group -> folder button of its header
 
 	// rubber-band selection state (content coordinates, i.e. including the scroll offset)
 	bool box_active {false}, box_moved {false}, box_additive {false};
 	nana::point box_origin, box_cur;
 	std::vector<size_t> box_last;
+
+	// 69: where every card and group header goes (content coordinates)
+	struct slot_t
+	{
+		nana::rectangle r;
+		size_t idx {npos};
+		std::wstring group;
+		bool header {false};
+		size_t members {0}; // headers: number of items in the group
+	};
+	std::vector<slot_t> layout;
+	int content_h {0};
 
 	nana::rectangle box_rect_content() const
 	{
@@ -268,25 +359,23 @@ private:
 		return {x1, y1, static_cast<unsigned>(x2 - x1), static_cast<unsigned>(y2 - y1)};
 	}
 
+	static bool overlap(const nana::rectangle &a, const nana::rectangle &b)
+	{
+		return a.x < b.x + static_cast<int>(b.width) && b.x < a.x + static_cast<int>(a.width) &&
+			a.y < b.y + static_cast<int>(b.height) && b.y < a.y + static_cast<int>(a.height);
+	}
+
 	void update_box_selection()
 	{
 		const auto br {box_rect_content()};
 		if(br.width < 4 && br.height < 4)
 			return; // still a click, not a drag
 		box_moved = true;
-		const auto g {geometry()};
-		const size_t n {count ? count() : 0};
 		std::vector<size_t> hits;
-		for(size_t i {0}; i < n; i++)
-		{
-			const int row {static_cast<int>(i / g.cols)}, col {static_cast<int>(i % g.cols)};
-			const nana::rectangle cr {g.margin + col * (g.card_w + g.gap), g.margin + row * (g.card_h + g.gap),
-				static_cast<unsigned>(g.card_w), static_cast<unsigned>(g.card_h)};
-			const bool overlap {cr.x < br.x + static_cast<int>(br.width) && br.x < cr.x + static_cast<int>(cr.width) &&
-				cr.y < br.y + static_cast<int>(br.height) && br.y < cr.y + static_cast<int>(cr.height)};
-			if(overlap)
-				hits.push_back(i);
-		}
+		for(const auto &s : layout)
+			if(!s.header && overlap(s.r, br))
+				hits.push_back(s.idx);
+		std::sort(hits.begin(), hits.end());
 		if(hits != box_last && !hits.empty())
 		{
 			box_last = hits;
@@ -310,29 +399,47 @@ private:
 		return npos;
 	}
 
-	// 69: body = thumbnail + details; below it a full-width row with the item's folder.
+	std::wstring hit_header_btn(int x, int y) const
+	{
+		for(const auto &[group, r] : header_btns)
+			if(r.is_hit(x, y))
+				return group;
+		return {};
+	}
+
+	std::wstring hit_header(int x, int y) const
+	{
+		for(const auto &s : layout)
+			if(s.header && s.r.is_hit(x, y + offset))
+				return s.group;
+		return {};
+	}
+
+	// body = thumbnail + details; below it a full-width row with the item's folder.
 	// When the window is too narrow for thumbnail and details side by side, the details go under the thumbnail.
-	struct geom_t { int cols {1}, card_w {0}, card_h {0}, thumb_w {0}, thumb_h {0}, gap {0}, margin {0}, body_h {0}, path_h {0}; bool stacked {false}; };
+	struct geom_t { int cols {1}, card_w {0}, card_h {0}, thumb_w {0}, thumb_h {0}, gap {0}, margin {0}, body_h {0}, path_h {0}, pad {0}, header_h {0}; bool stacked {false}; };
 
 	geom_t geometry() const
 	{
 		geom_t g;
 		g.gap = util::scale(18);
-		g.margin = util::scale(16);
-		g.path_h = util::scale(34);
-		g.body_h = util::scale(160);
-		g.thumb_h = g.body_h - 2;
+		g.margin = util::scale(18);
+		g.pad = util::scale(10);
+		g.path_h = util::scale(38);
+		g.header_h = util::scale(46);
+		g.body_h = util::scale(176);
+		g.thumb_h = g.body_h - 2 * g.pad;
 		g.thumb_w = g.thumb_h * 16 / 9;
 		const int avail {std::max(1, static_cast<int>(size().width) - 2 * g.margin)};
-		const int min_card_w {g.thumb_w + util::scale(320)};
+		const int min_card_w {g.thumb_w + util::scale(340)};
 		if(avail < min_card_w)
 		{
 			g.stacked = true;
 			g.cols = 1;
 			g.card_w = avail;
-			g.thumb_w = std::max(1, avail - 2);
+			g.thumb_w = std::max(1, avail - 2 * g.pad);
 			g.thumb_h = std::min(g.thumb_w * 9 / 16, util::scale(220));
-			g.body_h = g.thumb_h + 2 + util::scale(150);
+			g.body_h = g.thumb_h + g.pad + util::scale(170);
 		}
 		else
 		{
@@ -343,17 +450,56 @@ private:
 		return g;
 	}
 
-	int content_height() const
+	// cards without a group first, then one section per group (in the order the groups first appear)
+	void build_layout()
 	{
+		layout.clear();
 		const auto g {geometry()};
 		const size_t n {count ? count() : 0};
-		const int rows {static_cast<int>((n + g.cols - 1) / g.cols)};
-		return rows ? g.margin * 2 + rows * g.card_h + (rows - 1) * g.gap : 0;
+		std::vector<size_t> loose;
+		std::vector<std::wstring> order;
+		std::map<std::wstring, std::vector<size_t>> members;
+		for(size_t i {0}; i < n; i++)
+		{
+			const auto grp {group_of ? group_of(i) : std::wstring {}};
+			if(grp.empty())
+				loose.push_back(i);
+			else
+			{
+				if(!members.contains(grp))
+					order.push_back(grp);
+				members[grp].push_back(i);
+			}
+		}
+		int y {g.margin};
+		auto place_cards = [&](const std::vector<size_t> &v)
+		{
+			for(size_t k {0}; k < v.size(); k++)
+			{
+				const int row {static_cast<int>(k / g.cols)}, col {static_cast<int>(k % g.cols)};
+				layout.push_back({nana::rectangle {g.margin + col * (g.card_w + g.gap), y + row * (g.card_h + g.gap),
+					static_cast<unsigned>(g.card_w), static_cast<unsigned>(g.card_h)}, v[k], {}, false, 0});
+			}
+			const int rows {static_cast<int>((v.size() + g.cols - 1) / g.cols)};
+			if(rows)
+				y += rows * (g.card_h + g.gap);
+		};
+		place_cards(loose);
+		for(const auto &grp : order)
+		{
+			if(y > g.margin)
+				y += util::scale(6);
+			const int w {std::max(1, static_cast<int>(size().width) - 2 * g.margin)};
+			layout.push_back({nana::rectangle {g.margin, y, static_cast<unsigned>(w), static_cast<unsigned>(g.header_h)}, npos, grp, true, members[grp].size()});
+			y += g.header_h + util::scale(10);
+			place_cards(members[grp]);
+		}
+		content_h = layout.empty() ? 0 : y - g.gap + g.margin;
 	}
 
 	void clamp_scroll()
 	{
-		const int maxoff {std::max(0, content_height() - static_cast<int>(size().height))};
+		const int maxoff {std::max(0, content_h - static_cast<int>(size().height))};
 		offset = std::clamp(offset, 0, maxoff);
 	}
 
@@ -368,17 +514,66 @@ private:
 
 	size_t hit(int x, int y) const
 	{
-		const auto g {geometry()};
-		const size_t n {count ? count() : 0};
-		x -= g.margin;
-		y += offset - g.margin;
-		if(x < 0 || y < 0)
-			return npos;
-		const int col {x / (g.card_w + g.gap)}, row {y / (g.card_h + g.gap)};
-		if(col >= g.cols || x % (g.card_w + g.gap) >= g.card_w || y % (g.card_h + g.gap) >= g.card_h)
-			return npos;
-		const size_t idx {static_cast<size_t>(row) * g.cols + col};
-		return idx < n ? idx : npos;
+		for(const auto &s : layout)
+			if(!s.header && s.r.is_hit(x, y + offset))
+				return s.idx;
+		return npos;
+	}
+
+	// pixels outside a rounded corner get the colour of what's behind the card
+	static void round_mask(nana::paint::graphics &g, const nana::rectangle &r, int rad, const nana::color &outside)
+	{
+		const int w {static_cast<int>(r.width)}, h {static_cast<int>(r.height)};
+		rad = std::min(rad, std::min(w, h) / 2);
+		for(int dy {0}; dy < rad; dy++)
+		{
+			const double yy {rad - dy - 0.5};
+			const int dx {rad - static_cast<int>(std::floor(std::sqrt(std::max(0.0, static_cast<double>(rad) * rad - yy * yy)) + 0.5))};
+			if(dx <= 0)
+				continue;
+			const unsigned uw {static_cast<unsigned>(dx)};
+			g.rectangle(nana::rectangle {r.x, r.y + dy, uw, 1}, true, outside);
+			g.rectangle(nana::rectangle {r.x + w - dx, r.y + dy, uw, 1}, true, outside);
+			g.rectangle(nana::rectangle {r.x, r.y + h - 1 - dy, uw, 1}, true, outside);
+			g.rectangle(nana::rectangle {r.x + w - dx, r.y + h - 1 - dy, uw, 1}, true, outside);
+		}
+	}
+
+	// "youtube.com" -> "YOUTUBE"
+	static std::wstring site_tag(const std::string &site)
+	{
+		std::string s {site};
+		const auto last {s.rfind('.')};
+		if(last != std::string::npos)
+		{
+			s.erase(last);
+			const auto prev {s.rfind('.')};
+			if(prev != std::string::npos)
+				s.erase(0, prev + 1);
+		}
+		for(auto &ch : s)
+			ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+		return nana::to_wstring(s);
+	}
+
+	static std::wstring status_tag(const std::string &status)
+	{
+		if(status.empty() || status == "queued" || status == "...")
+			return L"QUEUED";
+		if(status == "done" || status == "complete" || status == "completed")
+			return L"DONE";
+		if(status == "already downloaded")
+			return L"ON DISK";
+		if(status.starts_with("error") || status.find("fail") != std::string::npos)
+			return L"ERROR";
+		if(status.starts_with("stopped"))
+			return L"STOPPED";
+		if(status == "skip")
+			return L"SKIPPED";
+		std::string s {status};
+		for(auto &ch : s)
+			ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+		return nana::to_wstring(s);
 	}
 
 	// longest prefix of str (with an ellipsis if cut) that fits in max_w pixels
@@ -466,54 +661,122 @@ private:
 		if(!count)
 			return;
 
-		const auto n {count()};
+		build_layout();
 		buttons.clear();
+		header_btns.clear();
 		clamp_scroll();
 		const auto geo {geometry()};
 		const int view_h {static_cast<int>(size().height)};
 
-		const color card_bg {dark ? bg.blend(colors::white, .06) : bg.blend(colors::black, .035)},
-			card_hover {dark ? bg.blend(colors::white, .11) : bg.blend(colors::black, .07)},
+		const color card_bg {dark ? bg.blend(colors::white, .055) : bg.blend(colors::black, .035)},
+			card_hover {dark ? bg.blend(colors::white, .09) : bg.blend(colors::black, .065)},
 			text_fg {theme::lbfg},
-			dim_fg {theme::lbfg.blend(bg, .5)},
+			dim_fg {theme::lbfg.blend(bg, .45)},
+			line_clr {dark ? bg.blend(colors::white, .13) : bg.blend(colors::black, .14)},
 			accent {theme::lbselfg},
-			ok_fg {dark ? color {"#7fd48a"} : color {"#2e8b3d"}},
-			err_fg {theme::Text_fg_error};
+			on_accent {(accent.r() * 299 + accent.g() * 587 + accent.b() * 114) / 1000 > 150 ? color {"#000"} : color {"#fff"}};
 
-		const paint::font_info f_title {"Segoe UI Semibold", 11}, f_small {"Segoe UI", 9}, f_badge {"Segoe UI Semibold", 8};
-		const int pad {util::scale(12)};
+		const paint::font_info f_title {"Segoe UI Semibold", 12}, f_small {"Segoe UI", 9}, f_badge {"Segoe UI Semibold", 8},
+			f_group {"Segoe UI Semibold", 13};
+		const int pad {geo.pad};
+		const int R {util::scale(14)};
 
-		for(size_t i {0}; i < n; i++)
+		g.typeface(f_badge);
+		const int badge_lh {static_cast<int>(g.text_extent_size(L"Ag").height)};
+
+		// rounded "pill" label; returns its width
+		auto pill = [&](const std::wstring &text, int px, int py, const color &fg, const color &border, const color &fill, bool dot) -> int
 		{
-			const int row {static_cast<int>(i / geo.cols)}, col {static_cast<int>(i % geo.cols)};
-			const int x {geo.margin + col * (geo.card_w + geo.gap)}, y {geo.margin + row * (geo.card_h + geo.gap) - offset};
-			if(y + geo.card_h < 0)
+			g.typeface(f_badge);
+			const auto ext {g.text_extent_size(text)};
+			const int ph {badge_lh + util::scale(6)}, dotw {dot ? util::scale(10) : 0};
+			const int pw {static_cast<int>(ext.width) + util::scale(16) + dotw};
+			const rectangle pr {px, py, static_cast<unsigned>(pw), static_cast<unsigned>(ph)};
+			g.round_rectangle(pr, ph / 2, ph / 2, border, true, fill);
+			if(dot)
+			{
+				const int ds {util::scale(6)};
+				g.round_rectangle(rectangle {px + util::scale(8), py + (ph - ds) / 2, static_cast<unsigned>(ds), static_cast<unsigned>(ds)}, ds / 2, ds / 2, fg, true, fg);
+			}
+			g.string({px + util::scale(8) + dotw, py + util::scale(3)}, text, fg);
+			return pw;
+		};
+
+		for(const auto &slot : layout)
+		{
+			const rectangle r {slot.r.x, slot.r.y - offset, slot.r.width, slot.r.height};
+			if(r.y + static_cast<int>(r.height) < 0)
 				continue;
-			if(y > view_h)
+			if(r.y > view_h)
 				break;
 
-			auto c {card(i)};
-			const rectangle r {x, y, static_cast<unsigned>(geo.card_w), static_cast<unsigned>(geo.card_h)};
-
-			// card colour follows the status (downloading / done / already downloaded / error / stopped / skipped)
-			const int skind {::widgets::status_kind(c.status)};
-			const color sclr {::widgets::status_color(skind)};
-			const color fill {::widgets::status_tint(c.status, (c.selected || i == hover) ? card_hover : card_bg, dark)};
-			const color edge {c.selected ? accent : (skind ? card_bg.blend(sclr, dark ? .55 : .45) : color {bg})};
-			// 69: soft shadow under the card
+			// ---------- group header ----------
+			if(slot.header)
 			{
-				const color sh {dark ? color {"#000000"} : bg.blend(colors::black, .12)};
-				g.round_rectangle(rectangle {r.x + 1, r.y + util::scale(3), r.width, r.height}, 10, 10, sh, true, sh);
+				const bool drop_target {dragging && drag_card && hover_header == slot.group};
+				if(drop_target)
+					g.round_rectangle(r, R, R, accent, true, bg.blend(accent, dark ? .16 : .12));
+				else g.line(point {r.x, r.y + static_cast<int>(r.height) - 1}, point {r.x + static_cast<int>(r.width) - 1, r.y + static_cast<int>(r.height) - 1}, line_clr);
+				int hx {r.x + (drop_target ? pad : 0)};
+				const int ph {badge_lh + util::scale(6)};
+				hx += pill(L"GROUP", hx, r.y + (static_cast<int>(r.height) - ph) / 2, accent, accent, drop_target ? bg.blend(accent, .16) : bg, false) + util::scale(10);
+				g.typeface(f_group);
+				const int glh {static_cast<int>(g.text_extent_size(L"Ag").height)};
+				const std::wstring count_txt {L"  ·  " + std::to_wstring(slot.members) + (slot.members == 1 ? L" item" : L" items")};
+				// folder button on the right
+				std::wstring folder {group_folder ? group_folder(slot.group) : std::wstring {}};
+				g.typeface(f_small);
+				const int small_lh {static_cast<int>(g.text_extent_size(L"Ag").height)};
+				const int bh {small_lh + util::scale(10)};
+				const int max_bw {static_cast<int>(r.width) * 45 / 100};
+				const std::wstring blabel {fit(g, drop_target ? std::wstring {L"Drop: same group and folder"} : folder, max_bw - util::scale(40))};
+				const int bw {static_cast<int>(g.text_extent_size(blabel).width) + util::scale(42)};
+				const rectangle br {r.x + static_cast<int>(r.width) - bw - (drop_target ? pad : 0), r.y + (static_cast<int>(r.height) - bh) / 2, static_cast<unsigned>(bw), static_cast<unsigned>(bh)};
+				const bool bhov {hover_hbtn == slot.group};
+				g.round_rectangle(br, bh / 2, bh / 2, bhov ? accent : line_clr, true, bhov ? bg.blend(accent, .14) : bg.blend(colors::white, dark ? .05 : 0));
+				{
+					const int iw {util::scale(14)}, ih {util::scale(10)}, ix {br.x + util::scale(12)}, iy {br.y + (bh - ih) / 2};
+					g.rectangle(rectangle {ix, iy, static_cast<unsigned>(iw / 2), static_cast<unsigned>(util::scale(3))}, true, accent);
+					g.round_rectangle(rectangle {ix, iy + util::scale(2), static_cast<unsigned>(iw), static_cast<unsigned>(ih - util::scale(2))}, 2, 2, accent, true, accent);
+				}
+				g.string({br.x + util::scale(32), br.y + (bh - small_lh) / 2}, blabel, text_fg);
+				header_btns[slot.group] = br;
+				// group name (bold) + number of items
+				g.typeface(f_group);
+				const int name_max {br.x - hx - util::scale(16) - static_cast<int>(g.text_extent_size(count_txt).width)};
+				const std::wstring name {fit(g, slot.group, std::max(20, name_max))};
+				const int ty {r.y + (static_cast<int>(r.height) - glh) / 2};
+				g.string({hx, ty}, name, text_fg);
+				const int name_w {static_cast<int>(g.text_extent_size(name).width)};
+				g.typeface(f_small);
+				g.string({hx + name_w, ty + util::scale(3)}, count_txt, dim_fg);
+				continue;
 			}
-			g.round_rectangle(r, 10, 10, edge, true, fill);
-			if(c.selected || skind)
-				g.round_rectangle(r, 10, 10, edge, false, edge);
 
-			// thumbnail (left, or on top when the window is narrow)
-			const rectangle tr {x + 1, y + 1, static_cast<unsigned>(geo.thumb_w), static_cast<unsigned>(geo.thumb_h)};
+			// ---------- card ----------
+			const size_t i {slot.idx};
+			const int x {r.x}, y {r.y};
+			auto c {card(i)};
+
+			const int skind {::widgets::status_kind(c.status)};
+			const color sclr {skind ? ::widgets::status_color(skind) : accent};
+			const bool hot {c.selected || i == hover};
+			const color fill {hot ? card_hover : card_bg};
+			const bool drop_target {dragging && hover == i && drag_src != i};
+			const color edge {drop_target || c.selected ? accent : (skind ? fill.blend(sclr, dark ? .45 : .4) : line_clr)};
+
+			// body + soft glow in the status colour (accent while queued), fading down
+			g.rectangle(r, true, fill);
+			g.gradual_rectangle(rectangle {r.x, r.y, r.width, static_cast<unsigned>(geo.body_h * 3 / 4)}, fill.blend(sclr, dark ? (skind ? .26 : .14) : .12), fill, true);
+			round_mask(g, r, R, bg);
+			g.round_rectangle(r, R, R, edge, false, edge);
+			if(drop_target)
+				g.round_rectangle(rectangle {r.x + 1, r.y + 1, r.width - 2, r.height - 2}, R, R, accent, false, accent);
+
+			// thumbnail (left, or on top when the window is narrow), rounded
+			const rectangle tr {x + pad, y + pad, static_cast<unsigned>(geo.thumb_w), static_cast<unsigned>(geo.thumb_h)};
 			if(c.thumb && !c.thumb->empty())
 			{
-				// center-crop to the thumbnail box
 				const auto isz {c.thumb->size()};
 				rectangle src {0, 0, isz.width, isz.height};
 				const long long tw {static_cast<long long>(tr.width)}, th {static_cast<long long>(tr.height)};
@@ -531,38 +794,55 @@ private:
 			}
 			else
 			{
-				g.rectangle(tr, true, dark ? bg.blend(colors::white, .02) : bg.blend(colors::black, .08));
+				g.rectangle(tr, true, dark ? bg.blend(colors::white, .03) : bg.blend(colors::black, .08));
 				g.typeface(f_badge);
-				const std::wstring label {nana::to_wstring(c.site.empty() ? std::string {"video"} : c.site)};
+				const std::wstring label {site_tag(c.site.empty() ? std::string {"video"} : c.site)};
 				const auto ext {g.text_extent_size(label)};
 				g.string({tr.x + (static_cast<int>(tr.width) - static_cast<int>(ext.width)) / 2,
 					tr.y + (static_cast<int>(tr.height) - static_cast<int>(ext.height)) / 2}, label, dim_fg);
 			}
+			round_mask(g, tr, util::scale(10), fill.blend(sclr, dark ? (skind ? .2 : .1) : .08));
 
 			// small dark badges on the thumbnail: number (top-left), duration (bottom-right)
 			g.typeface(f_badge);
 			auto badge = [&](const std::wstring &text, int bx, int by, bool right_align)
 			{
 				const auto bext {g.text_extent_size(text)};
-				const int bw {static_cast<int>(bext.width) + util::scale(10)}, bh {static_cast<int>(bext.height) + util::scale(3)};
+				const int bw {static_cast<int>(bext.width) + util::scale(12)}, bh {static_cast<int>(bext.height) + util::scale(4)};
 				const rectangle br {right_align ? bx - bw : bx, by - (right_align ? bh : 0), static_cast<unsigned>(bw), static_cast<unsigned>(bh)};
-				g.round_rectangle(br, 5, 5, color {"#000"}, true, color {"#000"});
-				g.string({br.x + util::scale(5), br.y + util::scale(1)}, text, colors::white);
+				g.round_rectangle(br, bh / 2, bh / 2, color {"#000"}, true, color {"#000"});
+				g.string({br.x + util::scale(6), br.y + util::scale(2)}, text, colors::white);
 			};
-			badge(L"#" + nana::to_wstring(c.num), tr.x + util::scale(6), tr.y + util::scale(6), false);
+			badge(L"#" + nana::to_wstring(c.num), tr.x + util::scale(7), tr.y + util::scale(7), false);
 			if(!c.duration.empty())
-				badge(nana::to_wstring(c.duration), tr.x + static_cast<int>(tr.width) - util::scale(6), tr.y + static_cast<int>(tr.height) - util::scale(6), true);
+				badge(nana::to_wstring(c.duration), tr.x + static_cast<int>(tr.width) - util::scale(7), tr.y + static_cast<int>(tr.height) - util::scale(7), true);
 
 			// details area
-			const int text_x {geo.stacked ? x + pad : x + geo.thumb_w + pad};
-			const int text_w {geo.stacked ? geo.card_w - 2 * pad : geo.card_w - geo.thumb_w - 2 * pad};
+			const int text_x {geo.stacked ? x + pad + util::scale(4) : x + pad + geo.thumb_w + util::scale(14)};
+			const int text_w {geo.stacked ? geo.card_w - 2 * pad - util::scale(8) : geo.card_w - geo.thumb_w - pad - util::scale(14) - pad - util::scale(4)};
 			const int body_bottom {y + geo.body_h};
-			int ty {geo.stacked ? y + geo.thumb_h + util::scale(10) : y + util::scale(10)};
-			const int btn_h {util::scale(22)};
-			const int btn_y {body_bottom - util::scale(18) - btn_h};
+			int ty {geo.stacked ? y + pad + geo.thumb_h + util::scale(10) : y + util::scale(12)};
+			const int btn_h {util::scale(24)};
+			const int btn_y {body_bottom - util::scale(14) - btn_h};
 
 			if(text_w >= util::scale(60))
 			{
+				// pills: status (with a dot) and site
+				const int ph {badge_lh + util::scale(6)};
+				int px {text_x};
+				const color pfill {fill.blend(sclr, dark ? .1 : .06)};
+				px += pill(status_tag(c.status), px, ty, skind ? sclr : dim_fg, skind ? sclr.blend(fill, .35) : line_clr, pfill, true) + util::scale(6);
+				if(c.icon && !c.icon->empty())
+				{
+					const int isz {util::scale(14)};
+					c.icon->stretch(rectangle {c.icon->size()}, g, rectangle {px + util::scale(2), ty + (ph - isz) / 2, static_cast<unsigned>(isz), static_cast<unsigned>(isz)});
+					px += isz + util::scale(6);
+				}
+				if(!c.site.empty())
+					pill(fit(g, site_tag(c.site), std::max(10, text_x + text_w - px - util::scale(20))), px, ty, dim_fg, line_clr, fill, false);
+				ty += ph + util::scale(7);
+
+				// title (bold, two lines) and, when translated, the original title (dim)
 				g.typeface(f_title);
 				const int title_lh {static_cast<int>(g.text_extent_size(L"Ag").height)};
 				auto [l1, l2] {two_lines(g, nana::to_wstring(c.title.empty() ? std::string {"---"} : c.title), text_w)};
@@ -574,39 +854,21 @@ private:
 					g.string({text_x, ty}, l2, title_fg);
 					ty += title_lh;
 				}
-
-				// site (with favicon) + status
 				g.typeface(f_small);
 				const int small_lh {static_cast<int>(g.text_extent_size(L"Ag").height)};
-				ty += util::scale(4);
-				int sx {text_x};
-				if(c.icon && !c.icon->empty())
+				if(!c.orig_title.empty())
 				{
-					const int isz {util::scale(14)};
-					c.icon->stretch(rectangle {c.icon->size()}, g, rectangle {sx, ty + (small_lh - isz) / 2, static_cast<unsigned>(isz), static_cast<unsigned>(isz)});
-					sx += isz + util::scale(5);
+					g.string({text_x, ty}, fit(g, nana::to_wstring(c.orig_title), text_w), dim_fg.blend(bg, .25));
+					ty += small_lh;
 				}
-				std::string status {c.status};
-				double pct {-1};
-				if(!status.empty() && status.back() == '%')
-				{
-					try { pct = std::stod(status); } catch(...) {}
-				}
-				color sfg {text_fg};
-				if(status == "done" || status == "complete" || status == "completed" || status == "already downloaded")
-					sfg = ok_fg;
-				else if(status.find("error") != std::string::npos || status.find("fail") != std::string::npos)
-					sfg = err_fg;
-				const std::wstring wstatus {fit(g, nana::to_wstring(status.empty() ? std::string {"queued"} : status), text_w / 2)};
-				const int status_w {static_cast<int>(g.text_extent_size(wstatus).width)};
-				const std::wstring wsite {fit(g, nana::to_wstring(c.site), std::max(0, text_w - (sx - text_x) - status_w - util::scale(14)))};
-				g.string({sx, ty}, wsite, dim_fg);
-				g.string({text_x + text_w - status_w, ty}, wstatus, sfg);
-				ty += small_lh + util::scale(3);
+				ty += util::scale(3);
 
-				// format / note / ext / size (or the real file details once downloaded):
-				// wrapped onto as many lines as fit above the buttons, so nothing is cut off when the window is small
-				const int lines_bottom {c.folder_state ? btn_y - util::scale(4) : body_bottom - util::scale(16)};
+				// subtitle chips (above the buttons): picked = filled accent, others = outline
+				const int chip_h {badge_lh + util::scale(6)};
+				const int chips_y {btn_y - chip_h - util::scale(8)};
+				const bool show_chips {!c.subs.empty() && chips_y > ty + util::scale(4)};
+				// format / note / ext / size (or the real file details once downloaded), wrapped above the chips / buttons
+				const int lines_bottom {show_chips ? chips_y - util::scale(4) : (c.folder_state ? btn_y - util::scale(4) : body_bottom - util::scale(16))};
 				auto draw_wrapped = [&](const std::wstring &text, const color &fg)
 				{
 					for(const auto &line : wrap(g, text, text_w))
@@ -623,9 +885,10 @@ private:
 					if(part->empty() || *part == "---")
 						continue;
 					if(!details.empty())
-						details += L"  \u2022  ";
+						details += L"  •  ";
 					details += nana::to_wstring(*part);
 				}
+				g.typeface(f_small);
 				if(!c.info1.empty())
 				{
 					draw_wrapped(nana::to_wstring(c.info1), text_fg);
@@ -635,58 +898,129 @@ private:
 				else if(!details.empty())
 					draw_wrapped(details, dim_fg);
 
+				if(show_chips)
+				{
+					int cx {text_x};
+					g.typeface(f_badge);
+					g.string({cx, chips_y + util::scale(3)}, L"CC", dim_fg);
+					cx += static_cast<int>(g.text_extent_size(L"CC").width) + util::scale(8);
+					const int right {text_x + text_w};
+					const std::wstring more_lbl {L"+" + std::to_wstring(c.subs.size())};
+					const int more_w {static_cast<int>(g.text_extent_size(more_lbl).width) + util::scale(16)};
+					size_t shown {0};
+					for(size_t k {0}; k < c.subs.size() && k < keys_per_card - 3; k++)
+					{
+						std::wstring code {nana::to_wstring(c.subs[k].first)};
+						for(auto &ch : code)
+							ch = static_cast<wchar_t>(std::towupper(ch));
+						const int cw {static_cast<int>(g.text_extent_size(code).width) + util::scale(16)};
+						const bool last {k + 1 == c.subs.size()};
+						if(cx + cw > right - (last ? 0 : more_w + util::scale(6)))
+							break;
+						const bool on {c.subs_sel.contains(c.subs[k].first)};
+						const size_t key {i * keys_per_card + 2 + k};
+						const bool chov {hover_btn == key};
+						pill(code, cx, chips_y, on ? on_accent : (chov ? text_fg : dim_fg), on ? accent : (chov ? accent : line_clr), on ? accent : fill, false);
+						buttons[key] = rectangle {cx, chips_y, static_cast<unsigned>(cw), static_cast<unsigned>(chip_h)};
+						cx += cw + util::scale(6);
+						shown++;
+					}
+					if(shown < c.subs.size())
+					{
+						const std::wstring lbl {L"+" + std::to_wstring(c.subs.size() - shown)};
+						const size_t key {i * keys_per_card + keys_per_card - 1};
+						const int w {pill(lbl, cx, chips_y, hover_btn == key ? accent : dim_fg, hover_btn == key ? accent : line_clr, fill, false)};
+						buttons[key] = rectangle {cx, chips_y, static_cast<unsigned>(w), static_cast<unsigned>(chip_h)};
+					}
+				}
+
 				// quality button (bottom right of the details)
 				if(c.folder_state)
 				{
-					const int bpad {util::scale(8)};
+					g.typeface(f_small);
+					const int bpad {util::scale(12)};
 					const std::wstring qlabel {fit(g, L"Quality: " + (c.quality.empty() ? std::wstring {L"Default"} : c.quality), text_w - 2 * bpad)};
 					const int qw {std::min(text_w, static_cast<int>(g.text_extent_size(qlabel).width) + 2 * bpad)};
 					const rectangle qr {text_x + text_w - qw, btn_y, static_cast<unsigned>(qw), static_cast<unsigned>(btn_h)};
-					const color bborder {c.quality_custom ? accent : (dark ? bg.blend(colors::white, .22) : bg.blend(colors::black, .22))};
-					const color bfill {hover_btn == i * 2 + 1 ? (dark ? bg.blend(colors::white, .16) : bg.blend(colors::black, .1)) : fill};
-					g.round_rectangle(qr, 5, 5, bborder, true, bfill);
-					g.string({qr.x + bpad, qr.y + (btn_h - small_lh) / 2}, qlabel, c.quality_custom ? accent : text_fg);
-					buttons[i * 2 + 1] = qr;
-				}
-
-				if(pct >= 0)
-				{
-					const int bh {util::scale(4)};
-					const rectangle track {text_x, body_bottom - util::scale(12), static_cast<unsigned>(text_w), static_cast<unsigned>(bh)};
-					g.rectangle(track, true, dark ? bg.blend(colors::white, .16) : bg.blend(colors::black, .14));
-					g.rectangle({track.x, track.y, static_cast<unsigned>(track.width * std::clamp(pct, 0.0, 100.0) / 100.0), track.height}, true, accent);
+					const bool qhov {hover_btn == i * keys_per_card + 1};
+					const bool primary {c.quality_custom};
+					g.round_rectangle(qr, btn_h / 2, btn_h / 2, primary || qhov ? accent : line_clr, true, primary ? accent : (qhov ? fill.blend(accent, .15) : fill));
+					g.string({qr.x + bpad, qr.y + (btn_h - small_lh) / 2}, qlabel, primary ? on_accent : text_fg);
+					buttons[i * keys_per_card + 1] = qr;
 				}
 			}
 
-			// 69: the item's download folder, as a full-width row under the card body (drag it onto another card to copy it there)
+			// thin progress line along the bottom of the body
+			{
+				std::string status {c.status};
+				double pct {-1};
+				const auto ppos {status.find('%')};
+				if(ppos != std::string::npos)
+				{
+					size_t b {ppos};
+					while(b > 0 && (std::isdigit(static_cast<unsigned char>(status[b - 1])) || status[b - 1] == '.'))
+						b--;
+					try { pct = std::stod(status.substr(b, ppos - b)); } catch(...) {}
+				}
+				if(pct >= 0)
+				{
+					const int bh {util::scale(3)};
+					const rectangle track {x + R, body_bottom - util::scale(6), static_cast<unsigned>(std::max(1, geo.card_w - 2 * R)), static_cast<unsigned>(bh)};
+					g.round_rectangle(track, 1, 1, line_clr, true, line_clr);
+					g.round_rectangle(rectangle {track.x, track.y, static_cast<unsigned>(std::max(1.0, track.width * std::clamp(pct, 0.0, 100.0) / 100.0)), track.height}, 1, 1, sclr, true, sclr);
+				}
+			}
+
+			// the item's download folder, as a pill under the card body (drag it onto another card to copy it there)
 			if(c.folder_state)
 			{
 				g.typeface(f_small);
 				const int small_lh {static_cast<int>(g.text_extent_size(L"Ag").height)};
-				const int ppad {util::scale(8)};
-				const rectangle pr {x + ppad, body_bottom + util::scale(3), static_cast<unsigned>(std::max(1, geo.card_w - 2 * ppad)),
-					static_cast<unsigned>(geo.path_h - util::scale(10))};
-				const bool drop_target {dragging && hover == i && drag_src != i};
+				const int ppad {util::scale(10)};
+				const int ph {geo.path_h - util::scale(12)};
+				const rectangle pr {x + ppad, body_bottom + util::scale(2), static_cast<unsigned>(std::max(1, geo.card_w - 2 * ppad)), static_cast<unsigned>(ph)};
+				const bool fdrop {dragging && !drag_card && hover == i && drag_src != i};
 				const bool custom {c.folder_state == 2};
-				const color pborder {drop_target || custom ? accent : (dark ? bg.blend(colors::white, .18) : bg.blend(colors::black, .18))};
-				color pfill {dark ? fill.blend(colors::black, .5) : fill.blend(colors::white, .5)};
-				if(hover_btn == i * 2 || drop_target)
-					pfill = dark ? bg.blend(colors::white, .16) : bg.blend(colors::black, .1);
-				g.round_rectangle(pr, 5, 5, pborder, true, pfill);
-				// small folder shape
-				const color icon_clr {custom || drop_target ? accent : dim_fg};
-				const int iw {util::scale(14)}, ih {util::scale(10)}, ix {pr.x + ppad}, iy {pr.y + (static_cast<int>(pr.height) - ih) / 2};
+				const bool fhov {hover_btn == i * keys_per_card};
+				const color pborder {fdrop || custom || fhov ? accent : line_clr};
+				const color pfill {fdrop || fhov ? fill.blend(accent, .15) : (dark ? fill.blend(colors::black, .45) : fill.blend(colors::white, .5))};
+				g.round_rectangle(pr, ph / 2, ph / 2, pborder, true, pfill);
+				const color icon_clr {custom || fdrop ? accent : dim_fg};
+				const int iw {util::scale(14)}, ih {util::scale(10)}, ix {pr.x + util::scale(12)}, iy {pr.y + (ph - ih) / 2};
 				g.rectangle(rectangle {ix, iy, static_cast<unsigned>(iw / 2), static_cast<unsigned>(util::scale(3))}, true, icon_clr);
 				g.round_rectangle(rectangle {ix, iy + util::scale(2), static_cast<unsigned>(iw), static_cast<unsigned>(ih - util::scale(2))}, 2, 2, icon_clr, true, icon_clr);
-				const int lx {ix + iw + util::scale(7)};
-				const std::wstring prefix {drop_target ? L"Drop here to use this folder:  " : (custom ? L"" : L"Default:  ")};
+				const int lx {ix + iw + util::scale(8)};
+				const std::wstring prefix {fdrop ? L"Drop here to use this folder:  " : (custom ? L"" : L"Default:  ")};
 				const std::wstring label {fit(g, prefix + c.folder, pr.x + static_cast<int>(pr.width) - ppad - lx)};
-				g.string({lx, pr.y + (static_cast<int>(pr.height) - small_lh) / 2}, label, custom || drop_target ? accent : text_fg);
-				buttons[i * 2] = pr;
+				g.string({lx, pr.y + (ph - small_lh) / 2}, label, custom || fdrop ? accent : text_fg);
+				buttons[i * keys_per_card] = pr;
+			}
+
+			// dropping a card here: tell what happens
+			if(drop_target && drag_card)
+			{
+				g.typeface(f_badge);
+				const std::wstring t {c.group.empty() ? L"Drop: new group, same folder" : L"Drop: join this group"};
+				const auto ext {g.text_extent_size(t)};
+				const int bw {static_cast<int>(ext.width) + util::scale(20)}, bh {static_cast<int>(ext.height) + util::scale(10)};
+				const rectangle br {x + (geo.card_w - bw) / 2, y + (geo.body_h - bh) / 2, static_cast<unsigned>(bw), static_cast<unsigned>(bh)};
+				g.round_rectangle(br, bh / 2, bh / 2, accent, true, accent);
+				g.string({br.x + util::scale(10), br.y + util::scale(5)}, t, on_accent);
 			}
 
 			if(!c.thumb && on_need_thumb)
 				on_need_thumb(i);
+		}
+
+		// dragged card: small label next to the pointer
+		if(dragging && drag_card && drag_src != npos)
+		{
+			g.typeface(f_badge);
+			const std::wstring t {L"Move to a group"};
+			const auto ext {g.text_extent_size(t)};
+			const rectangle br {drag_pos.x + util::scale(14), drag_pos.y + util::scale(14), ext.width + util::scale(16), ext.height + util::scale(8)};
+			g.round_rectangle(br, br.height / 2, br.height / 2, text_fg, true, text_fg);
+			g.string({br.x + util::scale(8), br.y + util::scale(4)}, t, bg);
 		}
 
 		// selection box
@@ -699,7 +1033,7 @@ private:
 		}
 
 		// slim scroll indicator
-		const int total {content_height()};
+		const int total {content_h};
 		if(total > view_h && view_h > 0)
 		{
 			const int track_h {view_h - 2 * util::scale(4)};

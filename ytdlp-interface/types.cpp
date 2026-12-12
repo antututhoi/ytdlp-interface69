@@ -719,6 +719,11 @@ void settings_t::to_json(nlohmann::json &j) const
 	j["get_releases_at_startup"] = get_releases_at_startup;
 	j["queue_thumbs"] = queue_thumbs;
 	j["amoled"] = amoled;
+	j["accent"] = accent;
+	j["sub_pref"] = sub_pref;
+	j["cb_auto_split"] = cb_auto_split;
+	j["cb_translate_titles"] = cb_translate_titles;
+	j["cb_auto_subs"] = cb_auto_subs;
 	j["queue_columns"]["format"] = col_format;
 	j["queue_columns"]["format_note"] = col_format_note;
 	j["queue_columns"]["ext"] = col_ext;
@@ -881,6 +886,16 @@ void settings_t::from_json(const nlohmann::json &j)
 		queue_thumbs = j["queue_thumbs"];
 	if(j.contains("amoled") && j["amoled"].is_boolean())
 		amoled = j["amoled"];
+	if(j.contains("accent") && j["accent"].is_string())
+		accent = j["accent"].get<std::string>();
+	if(j.contains("sub_pref") && j["sub_pref"].is_string())
+		sub_pref = j["sub_pref"].get<std::string>();
+	if(j.contains("cb_auto_split") && j["cb_auto_split"].is_boolean())
+		cb_auto_split = j["cb_auto_split"];
+	if(j.contains("cb_translate_titles") && j["cb_translate_titles"].is_boolean())
+		cb_translate_titles = j["cb_translate_titles"];
+	if(j.contains("cb_auto_subs") && j["cb_auto_subs"].is_boolean())
+		cb_auto_subs = j["cb_auto_subs"];
 	if(j.contains("get_releases_at_startup")) // v2.0
 	{
 		get_releases_at_startup = j["get_releases_at_startup"];

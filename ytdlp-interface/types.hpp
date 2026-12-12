@@ -27,6 +27,7 @@
 #define WM_PROGEX_CAPTION (WM_APP + 0x0011)
 #define WM_OUTBOX_APPEND (WM_APP + 0x0012)
 #define WM_PROGEX_VALUE (WM_APP + 0x0013)
+#define WM_AUTO_SPLIT (WM_APP + 0x0014) // 69: a playlist finished loading -> add its videos as a group
 
 using qline_t = std::array<std::string, 7>;
 
@@ -125,7 +126,10 @@ struct settings_t
 		update_self_only {false}, cb_premium {true}, cbminw {false}, cb_save_errors {false}, cb_ffplay {false}, cb_clear_done {false},
 		cb_formats_fsize_bytes {false}, cb_add_on_focus {false}, cb_custom_dark_theme {false}, cb_custom_light_theme {false},
 		cb_display_custom_filenames {false}, cb_aria {false}, cb_sub_selection {false}, cb_cookies {false},
-		queue_thumbs {true}, amoled {false}; // 69: card view by default; pure black dark theme
+		queue_thumbs {true}, amoled {true}; // 69: card view by default; pure black dark theme
+	// 69 v2.20: accent colour, playlists split into a group, English titles, automatic subtitle choice
+	std::string accent {"#8b7cf6"}, sub_pref {"en,vi"};
+	bool cb_auto_split {true}, cb_translate_titles {false}, cb_auto_subs {true};
 	nana::rectangle winrect;
 	int dpi {96};
 	int embed_thumb_w {320}, embed_thumb_h {240}; // max size of the embedded cover art, 0 = keep original

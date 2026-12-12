@@ -63,7 +63,7 @@ private:
 		thr_qitem_data, thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
-	const std::string ver_tag {"v2.19.4"}, title {"69-ytdlp-interface " + ver_tag/*.substr(0, 5)*/};
+	const std::string ver_tag {"v2.20.0"}, title {"69-ytdlp-interface " + ver_tag/*.substr(0, 5)*/};
 	const unsigned MINW {640}, MINH {480}; // min client area size
 	nana::drawerbase::listbox::item_proxy *last_selected {nullptr};
 	nana::timer tmsg, tqueue, t_load_qitem_data, t_url_flash;
@@ -114,6 +114,10 @@ private:
 		std::vector<std::pair<std::wstring, std::wstring>> sections;
 		std::wstring url, strfmt, fmt1, fmt2, playsel_string, cmdinfo, playlist_vid_cmdinfo;
 		std::string media_title, argset, rate, progtext, sub_langs, sub_format;
+		// 69 v2.20: group (same folder for all its items), English title, subtitles picked by the user
+		std::wstring group;
+		std::string title_en;
+		bool subs_touched {false};
 		std::thread dl_thread, info_thread;
 		DWORD dl_thread_id {0}, info_thread_id {0};
 		unsigned idx_error {0}, ratelim_unit {0}, com_chap {0}, prog_amount {1000}, progval {0}, progval_shadow {0};
@@ -245,6 +249,23 @@ private:
 		std::set<std::wstring> requested;
 	};
 	std::shared_ptr<thumb_cache_t> thumbs {std::make_shared<thumb_cache_t>()};
+	// 69: English titles (Google Translate), filled by background threads
+	struct title_cache_t
+	{
+		std::mutex m;
+		std::map<std::wstring, std::string> en; // url -> English title ("" = already English)
+		std::set<std::wstring> requested;
+		std::atomic_int running {0};
+	};
+	std::shared_ptr<title_cache_t> titles {std::make_shared<title_cache_t>()};
+	void request_title_translation(const std::wstring &url, const std::string &title);
+	// 69: groups (playlists, or cards dragged onto each other) share one download folder
+	std::vector<std::wstring> group_urls(const std::wstring &group);
+	void join_group(std::vector<std::wstring> urls, std::wstring group, const fs::path &folder);
+	void ungroup(const std::vector<std::wstring> &urls);
+	std::wstring new_group_name(const std::wstring &base);
+	void split_playlist(const std::wstring &url, bool remove_playlist_item);
+	void auto_pick_subs(gui_bottom &bot);
 	widgets::Button btn_qact {*this, "Queue actions", true}, btn_settings {*this, "Settings", true};
 	std::wstring qurl;
 	widgets::path_label l_url {*this, &qurl};

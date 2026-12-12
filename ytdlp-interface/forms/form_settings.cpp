@@ -22,7 +22,7 @@ void GUI::fm_settings()
 	unsigned initial_maxdl {conf.max_concurrent_downloads};
 
 	themed_form fm {nullptr, *this, {}, appear::decorate<appear::minimize, appear::sizable>{}};
-	fm.center(820, 656);
+	fm.center(820, 712);
 	fm.caption(title + " - settings");
 	fm.bgcolor(theme::fmbg);
 	fm.snap(conf.cbsnap);
@@ -203,8 +203,14 @@ void GUI::fm_settings()
 		cb_formats_fsize_bytes {gui, "Formats window: display file sizes with exact byte value"},
 		cb_add_on_focus {queuing, "When the main window is activated, automatically add the URL from clipboard"},
 		cb_display_custom_filenames {queuing, "Display any custom file names in the \"Media title\" column"},
+		cb_auto_split {queuing, "Add playlists as separate videos in one group (same folder)"},
+		cb_translate_titles {queuing, "Show titles in English (translated with Google Translate)"},
+		cb_auto_subs {queuing, "Pick subtitles automatically, in this order:"},
 		cb_aria {ytdlp, "Tell yt-dlp to download with aria2c  (--downloader aria2c)"}, cb_cookies {ytdlp, "Load cookies from file:"};
 	widgets::Separator sep1 {ytdlp}, sep2 {ytdlp}, sep3 {gui}, sep_aria {ytdlp, "aria2c integration"};
+	widgets::Textbox tb_sub_pref {queuing};
+	widgets::Label l_accent {gui, "Accent:"};
+	widgets::Combox com_accent {gui};
 	widgets::Button btn_close {fm, " Close"}, btn_default {ytdlp, "Reset to default", true},
 		btn_playlist_default {ytdlp, "Reset to default", true}, btn_info {ytdlp};
 	widgets::Spinbox sb_maxdl {queuing}, sb_maxinfo {queuing};
@@ -523,7 +529,10 @@ void GUI::fm_settings()
 		<weight=25 <cb_save_errors>> <weight=20>
 		<weight=25 <cb_clear_done>> <weight=20>
 		<weight=25 <cb_add_on_focus>> <weight=20>
-		<weight=25 <cb_display_custom_filenames>>
+		<weight=25 <cb_display_custom_filenames>> <weight=14>
+		<weight=25 <cb_auto_split>> <weight=14>
+		<weight=25 <cb_translate_titles>> <weight=14>
+		<weight=25 <cb_auto_subs weight=340> <weight=10> <tb_sub_pref weight=120> <>>
 	)");
 
 	l_maxdl.text_align(nana::align::left, nana::align_v::center);
@@ -541,11 +550,29 @@ void GUI::fm_settings()
 	queuing["cb_clear_done"] << cb_clear_done;
 	queuing["cb_add_on_focus"] << cb_add_on_focus;
 	queuing["cb_display_custom_filenames"] << cb_display_custom_filenames;
+	// 69 v2.20
+	queuing["cb_auto_split"] << cb_auto_split;
+	queuing["cb_translate_titles"] << cb_translate_titles;
+	queuing["cb_auto_subs"] << cb_auto_subs;
+	queuing["tb_sub_pref"] << tb_sub_pref;
+	cb_auto_split.check(conf.cb_auto_split);
+	cb_translate_titles.check(conf.cb_translate_titles);
+	cb_auto_subs.check(conf.cb_auto_subs);
+	tb_sub_pref.caption(conf.sub_pref);
+	tb_sub_pref.tooltip("Language codes, first = main language. Example: <bold>en,vi</> (English, then Vietnamese).\n"
+		"Only real subtitles are used, not the automatic YouTube captions. Click the CC chips on a card to change it per video.");
+	cb_auto_split.tooltip("When you add a playlist, every video becomes its own queue item. They are shown together\n"
+		"as a group, and all of them download to the same folder (change it on the group header).");
+	cb_translate_titles.tooltip("The cards show the English title (the original title is shown under it, smaller).\n"
+		"File names are not changed. Uses the free Google Translate service.");
+	cb_auto_split.events().checked([&] { conf.cb_auto_split = cb_auto_split.checked(); });
+	cb_translate_titles.events().checked([&] { conf.cb_translate_titles = cb_translate_titles.checked(); tgrid.refresh(); });
+	cb_auto_subs.events().checked([&] { conf.cb_auto_subs = cb_auto_subs.checked(); });
 
 	gui.div(R"(vert		
 		<weight=25 <l_theme weight=100> <weight=20> <cbtheme_dark weight=65> <weight=20> 
 			<cbtheme_light weight=66> <weight=20> <cbtheme_system weight=178> > <weight=12>
-		<weight=25 <weight=120> <cb_amoled weight=320> > <weight=20>
+		<weight=25 <weight=120> <cb_amoled weight=320> <weight=20> <l_accent weight=55> <weight=8> <com_accent weight=150> > <weight=20>
 		<weight=25 <l_contrast weight=70> <weight=20> <slider> >
 		<weight=14>
 		<
@@ -575,6 +602,34 @@ void GUI::fm_settings()
 	gui["cbtheme_dark"] << cbtheme_dark;
 	gui["cbtheme_light"] << cbtheme_light;
 	gui["cb_amoled"] << cb_amoled;
+	// 69: accent colour
+	gui["l_accent"] << l_accent;
+	gui["com_accent"] << com_accent;
+	{
+		static const std::vector<std::pair<std::string, std::string>> accents
+		{
+			{"Violet", "#8b7cf6"}, {"Blue", "#4f8cff"}, {"Teal", "#2bc4b0"}, {"Green", "#3fcf6e"}, {"Lime", "#b8e000"},
+			{"Yellow", "#f5c542"}, {"Orange", "#ff8a3d"}, {"Pink", "#ff5ca8"}, {"Red", "#ff5468"}, {"White", "#e8e8ee"}
+		};
+		size_t sel {0};
+		for(size_t n {0}; n < accents.size(); n++)
+		{
+			com_accent.push_back(" " + accents[n].first);
+			if(accents[n].second == conf.accent)
+				sel = n;
+		}
+		com_accent.option(sel);
+		com_accent.events().selected([&, this]
+		{
+			const auto opt {com_accent.option()};
+			if(opt >= accents.size())
+				return;
+			conf.accent = accents[opt].second;
+			apply_theme(widgets::theme::is_dark());
+			fm.dark_theme(!widgets::theme::is_dark());
+			fm.dark_theme(widgets::theme::is_dark());
+		});
+	}
 	cb_amoled.check(conf.amoled);
 	cb_amoled.events().checked([&]
 	{
@@ -1007,6 +1062,7 @@ void GUI::fm_settings()
 	update_conf = [&]
 	{
 		conf.aria_options = tb_aria.caption();
+		conf.sub_pref = tb_sub_pref.caption();
 		{
 			auto num = [](const std::string &s) { try { return std::clamp(std::stoi(s.empty() ? "0" : s), 0, 8000); } catch(...) { return 0; } };
 			conf.embed_thumb_w = num(tb_thumb_w.caption());

@@ -1,6 +1,9 @@
 ﻿#include "gui.hpp"
 #include <codecvt>
 #include <nana/gui/filebox.hpp>
+#include <set>
+#include <sstream>
+#include <algorithm>
 
 
 void GUI::queue_make_listbox()
@@ -420,6 +423,16 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 				fill_folder_menu(*m.create_sub_menu(m.append("Download folder").index()), {url});
 				fill_quality_menu(*m.create_sub_menu(m.append("Quality").index()), {url});
 			}
+			if(!bottom.group.empty()) // 69: groups
+			{
+				m.append("Remove from group \"" + nana::to_utf8(bottom.group) + "\"", [&, url](menu::item_proxy)
+				{
+					auto urls {selected_queue_urls()};
+					if(std::find(urls.begin(), urls.end(), url) == urls.end())
+						urls = {url};
+					ungroup(urls);
+				});
+			}
 
 			if(!item.text(3).starts_with("error") || !bottom.vidinfo.empty())
 			{
@@ -440,26 +453,11 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 						mitem.enabled(false);
 						vidsel_item = {&m, mitem.index()};
 					}
-					else m.append("Split playlist (add videos to queue)", [&, count, url](menu::item_proxy)
+					else m.append("Split playlist (add videos to the queue as a group)", [&, url](menu::item_proxy)
 					{
 						lbq.item_from_value(url).select(false);
-						url_of_item_to_delete = url;
-						lbq.auto_draw(false);
-						auto cat {lbq.append(item.text(2))};
-						cat.inline_factory(1, nana::pat::make_factory<inline_widget>());
-						std::wstring first_url_in_list;
-						for(unsigned n {0}; n < count; n++)
-						{
-							if(bottom.playlist_selection[n])
-							{
-								auto url {to_wstring(bottom.playlist_info["entries"][n]["url"].get<std::string>())};
-								if(!n) first_url_in_list = url;
-								add_url(url, false, false, cat.position());
-							}
-						}
-						if(!first_url_in_list.empty())
-							lbq_erase_url_to_select = first_url_in_list;
-						lbq.auto_draw(true);
+						url_of_item_to_delete = url; // removed after the menu closes
+						split_playlist(url, false);
 					});
 				}
 				else if(bottom.is_yttab)
@@ -1327,6 +1325,69 @@ void GUI::queue_setup_thumb_grid()
 					c.info2 += sep + "cut " + fi.cut;
 			}
 		}
+		// 69: group, English title, subtitle chips
+		if(bottoms.contains(url))
+		{
+			auto &bot {bottoms.at(url)};
+			c.group = bot.group;
+			if(conf.cb_translate_titles && !bot.is_playlist() && !c.title.empty() && c.title != "..." && !bot.info_thread_active)
+			{
+				if(bot.title_en.empty())
+				{
+					std::string en;
+					bool have {false};
+					{
+						std::lock_guard tlock {titles->m};
+						const auto it {titles->en.find(url)};
+						if(it != titles->en.end())
+						{
+							have = true;
+							en = it->second;
+						}
+					}
+					if(have)
+						bot.title_en = en.empty() ? std::string {"="} : en; // "=" : the title is already English
+					else request_title_translation(url, c.title);
+				}
+				if(!bot.title_en.empty() && bot.title_en != "=" && bot.title_en != c.title)
+				{
+					c.orig_title = c.title;
+					c.title = bot.title_en;
+				}
+			}
+			if(!bot.info_thread_active && !bot.is_playlist())
+			{
+				try
+				{
+					std::set<std::string> sel;
+					{
+						std::stringstream ss {bot.sub_langs};
+						std::string code;
+						while(std::getline(ss, code, ','))
+							if(!code.empty())
+								sel.insert(code);
+					}
+					if(bot.vidinfo_contains("subtitles") && bot.vidinfo["subtitles"].is_object())
+						for(auto it {bot.vidinfo["subtitles"].begin()}; it != bot.vidinfo["subtitles"].end(); ++it)
+						{
+							if(it.key() == "live_chat" || !it->is_array() || it->empty())
+								continue;
+							std::string name {it.key()};
+							if(it->front().contains("name") && it->front()["name"].is_string())
+								name = it->front()["name"].get<std::string>();
+							c.subs.push_back({it.key(), name});
+							if(sel.contains(it.key()))
+								c.subs_sel.insert(it.key());
+						}
+					// picked ones first (in the order of the preferred languages), then the rest
+					std::stable_sort(c.subs.begin(), c.subs.end(), [&](const auto &a, const auto &b)
+					{
+						return c.subs_sel.contains(a.first) > c.subs_sel.contains(b.first);
+					});
+				}
+				catch(...) {}
+			}
+		}
 		if(bottoms.contains(url))
 		{
 			auto &bot {bottoms.at(url)};
@@ -1404,6 +1465,145 @@ void GUI::queue_setup_thumb_grid()
 		else set_items_folder(urls, folder);
 		applog::write("folder", L"folder dragged from item " + src_url + L" onto " + std::to_wstring(urls.size()) + L" item(s)");
 	};
+	// 69: groups
+	auto url_at = [this](size_t idx) -> std::wstring
+	{
+		auto cat {lbq.at(0)};
+		return idx < cat.size() ? cat.at(idx).value<lbqval_t>().url : std::wstring {};
+	};
+	// the dragged card, or all selected cards when the dragged one is selected
+	auto drag_urls = [this, url_at](size_t src)
+	{
+		std::vector<std::wstring> urls;
+		auto cat {lbq.at(0)};
+		if(src < cat.size() && cat.at(src).selected())
+		{
+			for(const auto &pos : lbq.selected())
+				if(pos.cat == 0)
+					urls.push_back(lbq.at(pos).value<lbqval_t>().url);
+		}
+		else urls.push_back(url_at(src));
+		std::erase_if(urls, [this](const std::wstring &u) { return u.empty() || !bottoms.contains(u) || bottoms.at(u).started; });
+		return urls;
+	};
+	tgrid.group_of = [this, url_at](size_t idx) -> std::wstring
+	{
+		const auto url {url_at(idx)};
+		return bottoms.contains(url) ? bottoms.at(url).group : std::wstring {};
+	};
+	tgrid.group_folder = [this](const std::wstring &group) -> std::wstring
+	{
+		const auto urls {group_urls(group)};
+		if(urls.empty())
+			return {};
+		const auto &bot {bottoms.at(urls.front())};
+		return (bot.custom_outpath.empty() ? conf.outpath : bot.custom_outpath).wstring();
+	};
+	tgrid.on_card_drop = [this, url_at, drag_urls](size_t src, size_t dst)
+	{
+		const auto dst_url {url_at(dst)};
+		if(!bottoms.contains(dst_url))
+			return;
+		auto &dbot {bottoms.at(dst_url)};
+		auto urls {drag_urls(src)};
+		std::erase(urls, dst_url);
+		if(urls.empty())
+			return;
+		std::wstring group {dbot.group};
+		if(group.empty())
+		{
+			// new group, named after the card it was dropped on
+			std::wstring base {nana::to_wstring(dbot.media_title.empty() ? lbq.at(0).at(dst).text(2) : dbot.media_title)};
+			if(base.size() > 60)
+				base = base.substr(0, 57) + L"...";
+			group = new_group_name(base.empty() || base == L"..." ? std::wstring {L"Group"} : base);
+			urls.push_back(dst_url);
+		}
+		join_group(urls, group, dbot.custom_outpath);
+	};
+	tgrid.on_group_drop = [this, drag_urls](size_t src, const std::wstring &group)
+	{
+		auto urls {drag_urls(src)};
+		const auto members {group_urls(group)};
+		if(urls.empty() || members.empty())
+			return;
+		join_group(urls, group, bottoms.at(members.front()).custom_outpath);
+	};
+	tgrid.on_group_folder_click = [this](const std::wstring &group, int x, int y)
+	{
+		auto urls {group_urls(group)};
+		std::erase_if(urls, [this](const std::wstring &u) { return bottoms.at(u).started; });
+		if(urls.empty())
+			return;
+		::widgets::Menu m;
+		m.item_pixels(24);
+		fill_folder_menu(m, urls);
+		m.popup_await(tgrid, x, y);
+		tgrid.refresh();
+	};
+	tgrid.on_group_context = [this](const std::wstring &group, int x, int y)
+	{
+		::widgets::Menu m;
+		m.item_pixels(24);
+		m.append("Select all items of this group", [this, group](nana::menu::item_proxy)
+		{
+			const auto urls {group_urls(group)};
+			for(auto item : lbq.at(0))
+			{
+				const auto u {item.value<lbqval_t>().url};
+				item.select(std::find(urls.begin(), urls.end(), u) != urls.end());
+			}
+			tgrid.refresh();
+		});
+		m.append("Ungroup (the items stay in the queue)", [this, group](nana::menu::item_proxy)
+		{
+			ungroup(group_urls(group));
+		});
+		m.popup_await(tgrid, x, y);
+		tgrid.refresh();
+	};
+	// 69: subtitle chips on the cards: click = use / don't use that language, "+" = all languages
+	tgrid.on_sub_click = [this, url_at](size_t idx, int chip, int x, int y)
+	{
+		const auto url {url_at(idx)};
+		if(!bottoms.contains(url) || bottoms.at(url).started)
+			return;
+		auto &bot {bottoms.at(url)};
+		auto toggle = [this, &bot](const std::string &code)
+		{
+			std::vector<std::string> langs;
+			std::stringstream ss {bot.sub_langs};
+			std::string s;
+			while(std::getline(ss, s, ','))
+				if(!s.empty())
+					langs.push_back(s);
+			if(std::erase(langs, code) == 0)
+				langs.push_back(code);
+			bot.sub_langs.clear();
+			for(const auto &l : langs)
+				bot.sub_langs += (bot.sub_langs.empty() ? "" : ",") + l;
+			bot.subs_touched = true;
+			queue_save();
+		};
+		const thumb_grid::card_t c = tgrid.card(idx);
+		if(chip >= 0 && chip < static_cast<int>(c.subs.size()))
+			toggle(c.subs[chip].first);
+		else
+		{
+			::widgets::Menu m;
+			m.item_pixels(24);
+			for(const auto &[code, name] : c.subs)
+			{
+				const auto i {m.size()};
+				m.append(name + "  (" + code + ")", [toggle, code](nana::menu::item_proxy) { toggle(code); });
+				m.check_style(i, nana::menu::checks::highlight);
+				m.checked(i, c.subs_sel.contains(code));
+			}
+			m.popup_await(tgrid, x, y);
+		}
+		tgrid.refresh();
+	};
+
 	tgrid.on_quality_click = [this, card_url](size_t idx, int x, int y)
 	{
 		const auto url {card_url(idx)};
@@ -1616,4 +1816,242 @@ void GUI::queue_set_view(bool thumbnails, bool save)
 		lbq.show();
 		nana::api::refresh_window(lbq);
 	}
+}
+
+
+/*** 69: groups, playlists split into groups, automatic subtitles, English titles ***/
+
+std::vector<std::wstring> GUI::group_urls(const std::wstring &group)
+{
+	std::vector<std::wstring> urls;
+	if(group.empty())
+		return urls;
+	for(auto item : lbq.at(0))
+	{
+		const auto url {item.value<lbqval_t>().url};
+		if(bottoms.contains(url) && bottoms.at(url).group == group)
+			urls.push_back(url);
+	}
+	return urls;
+}
+
+
+std::wstring GUI::new_group_name(const std::wstring &base)
+{
+	auto taken = [this](const std::wstring &name) { return !group_urls(name).empty(); };
+	if(!taken(base))
+		return base;
+	for(int n {2}; n < 1000; n++)
+	{
+		const auto name {base + L" (" + std::to_wstring(n) + L")"};
+		if(!taken(name))
+			return name;
+	}
+	return base;
+}
+
+
+// all these items join the group and use the same download folder (empty folder = the default folder)
+void GUI::join_group(std::vector<std::wstring> urls, std::wstring group, const fs::path &folder)
+{
+	std::erase_if(urls, [this](const std::wstring &u) { return !bottoms.contains(u) || bottoms.at(u).started; });
+	if(urls.empty() || group.empty())
+		return;
+	for(const auto &u : urls)
+		bottoms.at(u).group = group;
+	set_items_folder(urls, folder);
+	applog::write("group", L"group \"" + group + L"\": " + std::to_wstring(urls.size()) + L" item(s) added, folder: " +
+		(folder.empty() ? std::wstring {L"(default)"} : folder.wstring()));
+	queue_save();
+	tgrid.refresh();
+}
+
+
+void GUI::ungroup(const std::vector<std::wstring> &urls)
+{
+	for(const auto &u : urls)
+		if(bottoms.contains(u))
+			bottoms.at(u).group.clear();
+	queue_save();
+	tgrid.refresh();
+}
+
+
+static std::wstring safe_folder_name(std::wstring name)
+{
+	for(auto &ch : name)
+		if(ch < 32 || std::wstring_view {L"<>:\"/\\|?*"}.find(ch) != std::wstring_view::npos)
+			ch = L'_';
+	while(!name.empty() && (name.back() == L'.' || name.back() == L' '))
+		name.pop_back();
+	while(!name.empty() && name.front() == L' ')
+		name.erase(0, 1);
+	if(name.size() > 120)
+		name.resize(120);
+	return name.empty() ? std::wstring {L"Playlist"} : name;
+}
+
+
+// the playlist's videos become separate queue items in one group (all in the playlist's folder)
+void GUI::split_playlist(const std::wstring &url, bool remove_playlist_item)
+{
+	if(!bottoms.contains(url))
+		return;
+	auto &pl {bottoms.at(url)};
+	if(pl.playlist_info.empty() || !pl.playlist_info.contains("entries") || !pl.playlist_info["entries"].is_array())
+		return;
+	const nlohmann::json entries = pl.playlist_info["entries"];
+	const std::vector<bool> selection = pl.playlist_selection;
+	std::string title8;
+	if(pl.playlist_info.contains("title") && pl.playlist_info["title"].is_string())
+		title8 = pl.playlist_info["title"].get<std::string>();
+	else if(pl.playlist_info.contains("id") && pl.playlist_info["id"].is_string())
+		title8 = pl.playlist_info["id"].get<std::string>();
+	const std::wstring title {title8.empty() ? std::wstring {L"Playlist"} : nana::to_wstring(title8)};
+	const auto group {new_group_name(title)};
+	fs::path folder {pl.custom_outpath};
+	if(conf.cb_playlist_folder)
+		folder = (folder.empty() ? conf.outpath : folder) / safe_folder_name(title);
+
+	std::vector<std::wstring> urls;
+	lbq.auto_draw(false);
+	for(size_t n {0}; n < entries.size(); n++)
+	{
+		if(n < selection.size() && !selection[n])
+			continue;
+		const auto &e {entries[n]};
+		std::string u;
+		if(e.contains("url") && e["url"].is_string())
+			u = e["url"].get<std::string>();
+		else if(e.contains("webpage_url") && e["webpage_url"].is_string())
+			u = e["webpage_url"].get<std::string>();
+		if(u.empty())
+			continue;
+		const auto wu {nana::to_wstring(u)};
+		if(lbq.item_from_value(wu) != lbq.empty_item)
+			continue; // already in the queue
+		add_url(wu, false, false, 0);
+		if(bottoms.contains(wu))
+		{
+			bottoms.at(wu).group = group;
+			urls.push_back(wu);
+		}
+	}
+	lbq.auto_draw(true);
+	if(!urls.empty())
+	{
+		set_items_folder(urls, folder);
+		lbq_erase_url_to_select = urls.front();
+	}
+	applog::write("group", L"playlist split into group \"" + group + L"\": " + std::to_wstring(urls.size()) + L" item(s)");
+	if(remove_playlist_item && !urls.empty())
+		queue_remove_item(url);
+	else queue_save();
+	tgrid.refresh();
+}
+
+
+// preferred subtitle languages (settings, default "en,vi") that the video really has
+void GUI::auto_pick_subs(gui_bottom &bot)
+{
+	if(!conf.cb_auto_subs || bot.subs_touched || !bot.sub_langs.empty() || bot.is_playlist())
+		return;
+	try
+	{
+		if(!bot.vidinfo_contains("subtitles") || !bot.vidinfo["subtitles"].is_object())
+			return;
+		std::vector<std::string> keys;
+		for(auto it {bot.vidinfo["subtitles"].begin()}; it != bot.vidinfo["subtitles"].end(); ++it)
+			if(it.key() != "live_chat" && it->is_array() && !it->empty())
+				keys.push_back(it.key());
+		auto lower = [](std::string s) { for(auto &ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); return s; };
+		std::string picked;
+		std::stringstream ss {conf.sub_pref};
+		std::string pref;
+		while(std::getline(ss, pref, ','))
+		{
+			while(!pref.empty() && pref.front() == ' ') pref.erase(0, 1);
+			while(!pref.empty() && pref.back() == ' ') pref.pop_back();
+			pref = lower(pref);
+			if(pref.empty())
+				continue;
+			std::string found;
+			for(const auto &k : keys) // exact code first ("en"), then a variant ("en-GB")
+				if(lower(k) == pref)
+					found = k;
+			if(found.empty())
+				for(const auto &k : keys)
+					if(lower(k).starts_with(pref + "-"))
+					{
+						found = k;
+						break;
+					}
+			if(!found.empty() && (',' + picked + ',').find(',' + found + ',') == std::string::npos)
+				picked += (picked.empty() ? "" : ",") + found;
+		}
+		bot.sub_langs = picked;
+	}
+	catch(...) {}
+}
+
+
+// English title from Google Translate (free endpoint, no key); at most 3 requests at the same time
+void GUI::request_title_translation(const std::wstring &url, const std::string &title)
+{
+	if(title.empty() || title == "..." || g_exiting)
+		return;
+	if(titles->running >= 3)
+		return; // asked again on the next repaint
+	{
+		std::lock_guard lock {titles->m};
+		if(!titles->requested.insert(url).second)
+			return;
+	}
+	titles->running++;
+	auto cache {titles};
+	const auto hwnd_main {hwnd};
+	const auto grid_handle {tgrid.handle()};
+	std::thread([cache, url, title, hwnd_main, grid_handle]
+	{
+		std::string q;
+		for(unsigned char ch : title)
+		{
+			if(std::isalnum(ch) || ch == '-' || ch == '_' || ch == '.' || ch == '~')
+				q += static_cast<char>(ch);
+			else
+			{
+				char buf[4];
+				snprintf(buf, sizeof buf, "%%%02X", ch);
+				q += buf;
+			}
+		}
+		std::string error, en;
+		bool ok {false};
+		const auto res {util::get_inet_res("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=" + q, &error)};
+		try
+		{
+			const nlohmann::json j = nlohmann::json::parse(res);
+			if(j.is_array() && !j.empty() && j[0].is_array())
+			{
+				for(const auto &seg : j[0])
+					if(seg.is_array() && !seg.empty() && seg[0].is_string())
+						en += seg[0].get<std::string>();
+				ok = true;
+				const std::string src {j.size() > 2 && j[2].is_string() ? j[2].get<std::string>() : std::string {}};
+				if(src == "en" || en == title)
+					en.clear(); // already English
+			}
+		}
+		catch(...) {}
+		{
+			std::lock_guard lock {cache->m};
+			if(ok)
+				cache->en[url] = en;
+		}
+		if(!ok)
+			applog::write("translate", "title translation failed: " + (error.empty() ? res.substr(0, 120) : error));
+		cache->running--;
+		if(!g_exiting)
+			PostMessage(hwnd_main, WM_REFRESH, reinterpret_cast<WPARAM>(grid_handle), 0);
+	}).detach();
 }
