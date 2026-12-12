@@ -724,6 +724,10 @@ void settings_t::to_json(nlohmann::json &j) const
 	j["cb_auto_split"] = cb_auto_split;
 	j["cb_translate_titles"] = cb_translate_titles;
 	j["cb_auto_subs"] = cb_auto_subs;
+	j["card_zoom"] = card_zoom;
+	j["collapsed_groups"] = nlohmann::json::array();
+	for(const auto &g : collapsed_groups)
+		j["collapsed_groups"].push_back(to_utf8(g));
 	j["queue_columns"]["format"] = col_format;
 	j["queue_columns"]["format_note"] = col_format_note;
 	j["queue_columns"]["ext"] = col_ext;
@@ -896,6 +900,12 @@ void settings_t::from_json(const nlohmann::json &j)
 		cb_translate_titles = j["cb_translate_titles"];
 	if(j.contains("cb_auto_subs") && j["cb_auto_subs"].is_boolean())
 		cb_auto_subs = j["cb_auto_subs"];
+	if(j.contains("card_zoom") && j["card_zoom"].is_number_integer())
+		card_zoom = std::clamp(j["card_zoom"].get<int>(), 55, 100);
+	if(j.contains("collapsed_groups") && j["collapsed_groups"].is_array())
+		for(const auto &g : j["collapsed_groups"])
+			if(g.is_string())
+				collapsed_groups.insert(nana::to_wstring(g.get<std::string>()));
 	if(j.contains("get_releases_at_startup")) // v2.0
 	{
 		get_releases_at_startup = j["get_releases_at_startup"];

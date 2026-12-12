@@ -73,6 +73,39 @@ public:
 	std::function<void(size_t, const std::wstring &)> on_group_drop;      // card dragged onto a group header
 	std::function<void(const std::wstring &, int x, int y)> on_group_folder_click, on_group_context;
 	std::function<void(size_t, int chip, int x, int y)> on_sub_click;     // chip = index into card_t::subs, -1 = "more"
+	std::function<void()> on_collapse_changed;                            // a group was folded / unfolded
+
+	// 69: card size (0.55 .. 1.0) and folded groups (only the header is shown)
+	std::set<std::wstring> collapsed;
+	void zoom(double z) { zoom_ = std::clamp(z, 0.55, 1.0); build_layout(); clamp_scroll(); refresh(); }
+	double zoom() const { return zoom_; }
+	void toggle_group(const std::wstring &group)
+	{
+		if(!collapsed.erase(group))
+			collapsed.insert(group);
+		build_layout();
+		clamp_scroll();
+		refresh();
+		if(on_collapse_changed)
+			on_collapse_changed();
+	}
+	// fold or unfold every group
+	void collapse_all(bool fold)
+	{
+		build_layout();
+		if(fold)
+		{
+			for(const auto &s : layout)
+				if(s.header)
+					collapsed.insert(s.group);
+		}
+		else collapsed.clear();
+		build_layout();
+		clamp_scroll();
+		refresh();
+		if(on_collapse_changed)
+			on_collapse_changed();
+	}
 
 	thumb_grid(nana::window parent)
 	{
@@ -82,7 +115,7 @@ public:
 
 		events().mouse_wheel([this](const nana::arg_wheel &arg)
 		{
-			scroll_by(arg.upwards ? -util::scale(70) : util::scale(70));
+			scroll_by(arg.upwards ? -zs(70) : zs(70));
 		});
 
 		events().mouse_move([this](const nana::arg_mouse &arg)
@@ -96,9 +129,9 @@ public:
 					return;
 				}
 				if(arg.pos.y < 0)
-					scroll_by(-util::scale(24));
+					scroll_by(-zs(24));
 				else if(arg.pos.y > static_cast<int>(size().height))
-					scroll_by(util::scale(24));
+					scroll_by(zs(24));
 				box_cur = {arg.pos.x, arg.pos.y + offset};
 				update_box_selection();
 				nana::api::refresh_window(*this);
@@ -106,7 +139,7 @@ public:
 			}
 			if(drag_src != npos && arg.is_left_button())
 			{
-				if(!dragging && (std::abs(arg.pos.x - drag_from.x) > util::scale(8) || std::abs(arg.pos.y - drag_from.y) > util::scale(8)))
+				if(!dragging && (std::abs(arg.pos.x - drag_from.x) > zs(8) || std::abs(arg.pos.y - drag_from.y) > zs(8)))
 				{
 					dragging = true;
 					pending_btn = npos;
@@ -115,9 +148,9 @@ public:
 				if(dragging)
 				{
 					if(arg.pos.y < 0)
-						scroll_by(-util::scale(24));
+						scroll_by(-zs(24));
 					else if(arg.pos.y > static_cast<int>(size().height))
-						scroll_by(util::scale(24));
+						scroll_by(zs(24));
 					hover = hit(arg.pos.x, arg.pos.y);
 					hover_header = drag_card ? hit_header(arg.pos.x, arg.pos.y) : std::wstring {};
 					hover_btn = npos;
@@ -249,7 +282,16 @@ public:
 				else if(on_context)
 					on_context(hit(arg.pos.x, arg.pos.y), arg.pos.x, arg.pos.y);
 			}
-			else if(arg.is_left_button() && !pending_hbtn.empty())
+			else if(arg.is_left_button() && pending_btn == npos && pending_hbtn.empty() && hit(arg.pos.x, arg.pos.y) == npos)
+			{
+				const auto header {hit_header(arg.pos.x, arg.pos.y)}; // click on a group header: fold / unfold it
+				if(!header.empty())
+				{
+					toggle_group(header);
+					return;
+				}
+			}
+			if(arg.is_left_button() && !pending_hbtn.empty())
 			{
 				const auto group {pending_hbtn};
 				pending_hbtn.clear();
@@ -308,7 +350,7 @@ public:
 				continue;
 			const int top {s.r.y}, bottom {s.r.y + static_cast<int>(s.r.height)};
 			const int view_h {static_cast<int>(size().height)};
-			const int m {util::scale(16)};
+			const int m {zs(16)};
 			if(top < offset)
 				offset = std::max(0, top - m);
 			else if(bottom > offset + view_h)
@@ -325,6 +367,8 @@ private:
 
 	std::unique_ptr<nana::drawing> dw;
 	int offset {0};
+	double zoom_ {1.0};
+	int zs(int v) const { return std::max(1, static_cast<int>(std::lround(util::scale(v) * zoom_))); }
 	size_t hover {npos}, hover_btn {npos}, pending_btn {npos};
 	std::wstring hover_hbtn, pending_hbtn, hover_header;
 	// 69: dragging a card (drag_card) or a card's folder row onto another card / a group header
@@ -422,24 +466,24 @@ private:
 	geom_t geometry() const
 	{
 		geom_t g;
-		g.gap = util::scale(18);
-		g.margin = util::scale(18);
-		g.pad = util::scale(10);
-		g.path_h = util::scale(38);
-		g.header_h = util::scale(46);
-		g.body_h = util::scale(176);
+		g.gap = zs(18);
+		g.margin = zs(18);
+		g.pad = zs(10);
+		g.path_h = zs(38);
+		g.header_h = zs(46);
+		g.body_h = zs(176);
 		g.thumb_h = g.body_h - 2 * g.pad;
 		g.thumb_w = g.thumb_h * 16 / 9;
 		const int avail {std::max(1, static_cast<int>(size().width) - 2 * g.margin)};
-		const int min_card_w {g.thumb_w + util::scale(340)};
+		const int min_card_w {g.thumb_w + zs(340)};
 		if(avail < min_card_w)
 		{
 			g.stacked = true;
 			g.cols = 1;
 			g.card_w = avail;
 			g.thumb_w = std::max(1, avail - 2 * g.pad);
-			g.thumb_h = std::min(g.thumb_w * 9 / 16, util::scale(220));
-			g.body_h = g.thumb_h + g.pad + util::scale(170);
+			g.thumb_h = std::min(g.thumb_w * 9 / 16, zs(220));
+			g.body_h = g.thumb_h + g.pad + zs(170);
 		}
 		else
 		{
@@ -488,11 +532,12 @@ private:
 		for(const auto &grp : order)
 		{
 			if(y > g.margin)
-				y += util::scale(6);
+				y += zs(6);
 			const int w {std::max(1, static_cast<int>(size().width) - 2 * g.margin)};
 			layout.push_back({nana::rectangle {g.margin, y, static_cast<unsigned>(w), static_cast<unsigned>(g.header_h)}, npos, grp, true, members[grp].size()});
-			y += g.header_h + util::scale(10);
-			place_cards(members[grp]);
+			y += g.header_h + zs(10);
+			if(!collapsed.contains(grp))
+				place_cards(members[grp]);
 		}
 		content_h = layout.empty() ? 0 : y - g.gap + g.margin;
 	}
@@ -676,10 +721,10 @@ private:
 			accent {theme::lbselfg},
 			on_accent {(accent.r() * 299 + accent.g() * 587 + accent.b() * 114) / 1000 > 150 ? color {"#000"} : color {"#fff"}};
 
-		const paint::font_info f_title {"Segoe UI Semibold", 12}, f_small {"Segoe UI", 9}, f_badge {"Segoe UI Semibold", 8},
-			f_group {"Segoe UI Semibold", 13};
+		const paint::font_info f_title {"Segoe UI Semibold", std::max(8.0, 12 * zoom_)}, f_small {"Segoe UI", std::max(7.0, 9 * zoom_)},
+			f_badge {"Segoe UI Semibold", std::max(6.5, 8 * zoom_)}, f_group {"Segoe UI Semibold", std::max(9.0, 13 * zoom_)};
 		const int pad {geo.pad};
-		const int R {util::scale(14)};
+		const int R {zs(14)};
 
 		g.typeface(f_badge);
 		const int badge_lh {static_cast<int>(g.text_extent_size(L"Ag").height)};
@@ -689,16 +734,16 @@ private:
 		{
 			g.typeface(f_badge);
 			const auto ext {g.text_extent_size(text)};
-			const int ph {badge_lh + util::scale(6)}, dotw {dot ? util::scale(10) : 0};
-			const int pw {static_cast<int>(ext.width) + util::scale(16) + dotw};
+			const int ph {badge_lh + zs(6)}, dotw {dot ? zs(10) : 0};
+			const int pw {static_cast<int>(ext.width) + zs(16) + dotw};
 			const rectangle pr {px, py, static_cast<unsigned>(pw), static_cast<unsigned>(ph)};
 			g.round_rectangle(pr, ph / 2, ph / 2, border, true, fill);
 			if(dot)
 			{
-				const int ds {util::scale(6)};
-				g.round_rectangle(rectangle {px + util::scale(8), py + (ph - ds) / 2, static_cast<unsigned>(ds), static_cast<unsigned>(ds)}, ds / 2, ds / 2, fg, true, fg);
+				const int ds {zs(6)};
+				g.round_rectangle(rectangle {px + zs(8), py + (ph - ds) / 2, static_cast<unsigned>(ds), static_cast<unsigned>(ds)}, ds / 2, ds / 2, fg, true, fg);
 			}
-			g.string({px + util::scale(8) + dotw, py + util::scale(3)}, text, fg);
+			g.string({px + zs(8) + dotw, py + zs(3)}, text, fg);
 			return pw;
 		};
 
@@ -718,8 +763,21 @@ private:
 					g.round_rectangle(r, R, R, accent, true, bg.blend(accent, dark ? .16 : .12));
 				else g.line(point {r.x, r.y + static_cast<int>(r.height) - 1}, point {r.x + static_cast<int>(r.width) - 1, r.y + static_cast<int>(r.height) - 1}, line_clr);
 				int hx {r.x + (drop_target ? pad : 0)};
-				const int ph {badge_lh + util::scale(6)};
-				hx += pill(L"GROUP", hx, r.y + (static_cast<int>(r.height) - ph) / 2, accent, accent, drop_target ? bg.blend(accent, .16) : bg, false) + util::scale(10);
+				{
+					// fold / unfold arrow
+					const bool folded {collapsed.contains(slot.group)};
+					const int a {zs(5)}, cx {hx + zs(8)}, cy {r.y + static_cast<int>(r.height) / 2};
+					for(int k {0}; k <= a; k++)
+					{
+						if(folded) // pointing right
+							g.line(point {cx - a / 2 + k, cy - (a - k)}, point {cx - a / 2 + k, cy + (a - k)}, text_fg);
+						else // pointing down
+							g.line(point {cx - (a - k), cy - a / 2 + k}, point {cx + (a - k), cy - a / 2 + k}, text_fg);
+					}
+					hx += zs(22);
+				}
+				const int ph {badge_lh + zs(6)};
+				hx += pill(L"GROUP", hx, r.y + (static_cast<int>(r.height) - ph) / 2, accent, accent, drop_target ? bg.blend(accent, .16) : bg, false) + zs(10);
 				g.typeface(f_group);
 				const int glh {static_cast<int>(g.text_extent_size(L"Ag").height)};
 				const std::wstring count_txt {L"  ·  " + std::to_wstring(slot.members) + (slot.members == 1 ? L" item" : L" items")};
@@ -727,29 +785,29 @@ private:
 				std::wstring folder {group_folder ? group_folder(slot.group) : std::wstring {}};
 				g.typeface(f_small);
 				const int small_lh {static_cast<int>(g.text_extent_size(L"Ag").height)};
-				const int bh {small_lh + util::scale(10)};
+				const int bh {small_lh + zs(10)};
 				const int max_bw {static_cast<int>(r.width) * 45 / 100};
-				const std::wstring blabel {fit(g, drop_target ? std::wstring {L"Drop: same group and folder"} : folder, max_bw - util::scale(40))};
-				const int bw {static_cast<int>(g.text_extent_size(blabel).width) + util::scale(42)};
+				const std::wstring blabel {fit(g, drop_target ? std::wstring {L"Drop: same group and folder"} : folder, max_bw - zs(40))};
+				const int bw {static_cast<int>(g.text_extent_size(blabel).width) + zs(42)};
 				const rectangle br {r.x + static_cast<int>(r.width) - bw - (drop_target ? pad : 0), r.y + (static_cast<int>(r.height) - bh) / 2, static_cast<unsigned>(bw), static_cast<unsigned>(bh)};
 				const bool bhov {hover_hbtn == slot.group};
 				g.round_rectangle(br, bh / 2, bh / 2, bhov ? accent : line_clr, true, bhov ? bg.blend(accent, .14) : bg.blend(colors::white, dark ? .05 : 0));
 				{
-					const int iw {util::scale(14)}, ih {util::scale(10)}, ix {br.x + util::scale(12)}, iy {br.y + (bh - ih) / 2};
-					g.rectangle(rectangle {ix, iy, static_cast<unsigned>(iw / 2), static_cast<unsigned>(util::scale(3))}, true, accent);
-					g.round_rectangle(rectangle {ix, iy + util::scale(2), static_cast<unsigned>(iw), static_cast<unsigned>(ih - util::scale(2))}, 2, 2, accent, true, accent);
+					const int iw {zs(14)}, ih {zs(10)}, ix {br.x + zs(12)}, iy {br.y + (bh - ih) / 2};
+					g.rectangle(rectangle {ix, iy, static_cast<unsigned>(iw / 2), static_cast<unsigned>(zs(3))}, true, accent);
+					g.round_rectangle(rectangle {ix, iy + zs(2), static_cast<unsigned>(iw), static_cast<unsigned>(ih - zs(2))}, 2, 2, accent, true, accent);
 				}
-				g.string({br.x + util::scale(32), br.y + (bh - small_lh) / 2}, blabel, text_fg);
+				g.string({br.x + zs(32), br.y + (bh - small_lh) / 2}, blabel, text_fg);
 				header_btns[slot.group] = br;
 				// group name (bold) + number of items
 				g.typeface(f_group);
-				const int name_max {br.x - hx - util::scale(16) - static_cast<int>(g.text_extent_size(count_txt).width)};
+				const int name_max {br.x - hx - zs(16) - static_cast<int>(g.text_extent_size(count_txt).width)};
 				const std::wstring name {fit(g, slot.group, std::max(20, name_max))};
 				const int ty {r.y + (static_cast<int>(r.height) - glh) / 2};
 				g.string({hx, ty}, name, text_fg);
 				const int name_w {static_cast<int>(g.text_extent_size(name).width)};
 				g.typeface(f_small);
-				g.string({hx + name_w, ty + util::scale(3)}, count_txt, dim_fg);
+				g.string({hx + name_w, ty + zs(3)}, count_txt, dim_fg);
 				continue;
 			}
 
@@ -801,46 +859,46 @@ private:
 				g.string({tr.x + (static_cast<int>(tr.width) - static_cast<int>(ext.width)) / 2,
 					tr.y + (static_cast<int>(tr.height) - static_cast<int>(ext.height)) / 2}, label, dim_fg);
 			}
-			round_mask(g, tr, util::scale(10), fill.blend(sclr, dark ? (skind ? .2 : .1) : .08));
+			round_mask(g, tr, zs(10), fill.blend(sclr, dark ? (skind ? .2 : .1) : .08));
 
 			// small dark badges on the thumbnail: number (top-left), duration (bottom-right)
 			g.typeface(f_badge);
 			auto badge = [&](const std::wstring &text, int bx, int by, bool right_align)
 			{
 				const auto bext {g.text_extent_size(text)};
-				const int bw {static_cast<int>(bext.width) + util::scale(12)}, bh {static_cast<int>(bext.height) + util::scale(4)};
+				const int bw {static_cast<int>(bext.width) + zs(12)}, bh {static_cast<int>(bext.height) + zs(4)};
 				const rectangle br {right_align ? bx - bw : bx, by - (right_align ? bh : 0), static_cast<unsigned>(bw), static_cast<unsigned>(bh)};
 				g.round_rectangle(br, bh / 2, bh / 2, color {"#000"}, true, color {"#000"});
-				g.string({br.x + util::scale(6), br.y + util::scale(2)}, text, colors::white);
+				g.string({br.x + zs(6), br.y + zs(2)}, text, colors::white);
 			};
-			badge(L"#" + nana::to_wstring(c.num), tr.x + util::scale(7), tr.y + util::scale(7), false);
+			badge(L"#" + nana::to_wstring(c.num), tr.x + zs(7), tr.y + zs(7), false);
 			if(!c.duration.empty())
-				badge(nana::to_wstring(c.duration), tr.x + static_cast<int>(tr.width) - util::scale(7), tr.y + static_cast<int>(tr.height) - util::scale(7), true);
+				badge(nana::to_wstring(c.duration), tr.x + static_cast<int>(tr.width) - zs(7), tr.y + static_cast<int>(tr.height) - zs(7), true);
 
 			// details area
-			const int text_x {geo.stacked ? x + pad + util::scale(4) : x + pad + geo.thumb_w + util::scale(14)};
-			const int text_w {geo.stacked ? geo.card_w - 2 * pad - util::scale(8) : geo.card_w - geo.thumb_w - pad - util::scale(14) - pad - util::scale(4)};
+			const int text_x {geo.stacked ? x + pad + zs(4) : x + pad + geo.thumb_w + zs(14)};
+			const int text_w {geo.stacked ? geo.card_w - 2 * pad - zs(8) : geo.card_w - geo.thumb_w - pad - zs(14) - pad - zs(4)};
 			const int body_bottom {y + geo.body_h};
-			int ty {geo.stacked ? y + pad + geo.thumb_h + util::scale(10) : y + util::scale(12)};
-			const int btn_h {util::scale(24)};
-			const int btn_y {body_bottom - util::scale(14) - btn_h};
+			int ty {geo.stacked ? y + pad + geo.thumb_h + zs(10) : y + zs(12)};
+			const int btn_h {zs(24)};
+			const int btn_y {body_bottom - zs(14) - btn_h};
 
-			if(text_w >= util::scale(60))
+			if(text_w >= zs(60))
 			{
 				// pills: status (with a dot) and site
-				const int ph {badge_lh + util::scale(6)};
+				const int ph {badge_lh + zs(6)};
 				int px {text_x};
 				const color pfill {fill.blend(sclr, dark ? .1 : .06)};
-				px += pill(status_tag(c.status), px, ty, skind ? sclr : dim_fg, skind ? sclr.blend(fill, .35) : line_clr, pfill, true) + util::scale(6);
+				px += pill(status_tag(c.status), px, ty, skind ? sclr : dim_fg, skind ? sclr.blend(fill, .35) : line_clr, pfill, true) + zs(6);
 				if(c.icon && !c.icon->empty())
 				{
-					const int isz {util::scale(14)};
-					c.icon->stretch(rectangle {c.icon->size()}, g, rectangle {px + util::scale(2), ty + (ph - isz) / 2, static_cast<unsigned>(isz), static_cast<unsigned>(isz)});
-					px += isz + util::scale(6);
+					const int isz {zs(14)};
+					c.icon->stretch(rectangle {c.icon->size()}, g, rectangle {px + zs(2), ty + (ph - isz) / 2, static_cast<unsigned>(isz), static_cast<unsigned>(isz)});
+					px += isz + zs(6);
 				}
 				if(!c.site.empty())
-					pill(fit(g, site_tag(c.site), std::max(10, text_x + text_w - px - util::scale(20))), px, ty, dim_fg, line_clr, fill, false);
-				ty += ph + util::scale(7);
+					pill(fit(g, site_tag(c.site), std::max(10, text_x + text_w - px - zs(20))), px, ty, dim_fg, line_clr, fill, false);
+				ty += ph + zs(7);
 
 				// title (bold, two lines) and, when translated, the original title (dim)
 				g.typeface(f_title);
@@ -861,14 +919,14 @@ private:
 					g.string({text_x, ty}, fit(g, nana::to_wstring(c.orig_title), text_w), dim_fg.blend(bg, .25));
 					ty += small_lh;
 				}
-				ty += util::scale(3);
+				ty += zs(3);
 
 				// subtitle chips (above the buttons): picked = filled accent, others = outline
-				const int chip_h {badge_lh + util::scale(6)};
-				const int chips_y {btn_y - chip_h - util::scale(8)};
-				const bool show_chips {!c.subs.empty() && chips_y > ty + util::scale(4)};
+				const int chip_h {badge_lh + zs(6)};
+				const int chips_y {btn_y - chip_h - zs(8)};
+				const bool show_chips {!c.subs.empty() && chips_y > ty + zs(4)};
 				// format / note / ext / size (or the real file details once downloaded), wrapped above the chips / buttons
-				const int lines_bottom {show_chips ? chips_y - util::scale(4) : (c.folder_state ? btn_y - util::scale(4) : body_bottom - util::scale(16))};
+				const int lines_bottom {show_chips ? chips_y - zs(4) : (c.folder_state ? btn_y - zs(4) : body_bottom - zs(16))};
 				auto draw_wrapped = [&](const std::wstring &text, const color &fg)
 				{
 					for(const auto &line : wrap(g, text, text_w))
@@ -876,7 +934,7 @@ private:
 						if(ty + small_lh > lines_bottom)
 							break;
 						g.string({text_x, ty}, line, fg);
-						ty += small_lh + util::scale(1);
+						ty += small_lh + zs(1);
 					}
 				};
 				std::wstring details;
@@ -902,27 +960,27 @@ private:
 				{
 					int cx {text_x};
 					g.typeface(f_badge);
-					g.string({cx, chips_y + util::scale(3)}, L"CC", dim_fg);
-					cx += static_cast<int>(g.text_extent_size(L"CC").width) + util::scale(8);
+					g.string({cx, chips_y + zs(3)}, L"CC", dim_fg);
+					cx += static_cast<int>(g.text_extent_size(L"CC").width) + zs(8);
 					const int right {text_x + text_w};
 					const std::wstring more_lbl {L"+" + std::to_wstring(c.subs.size())};
-					const int more_w {static_cast<int>(g.text_extent_size(more_lbl).width) + util::scale(16)};
+					const int more_w {static_cast<int>(g.text_extent_size(more_lbl).width) + zs(16)};
 					size_t shown {0};
 					for(size_t k {0}; k < c.subs.size() && k < keys_per_card - 3; k++)
 					{
 						std::wstring code {nana::to_wstring(c.subs[k].first)};
 						for(auto &ch : code)
 							ch = static_cast<wchar_t>(std::towupper(ch));
-						const int cw {static_cast<int>(g.text_extent_size(code).width) + util::scale(16)};
+						const int cw {static_cast<int>(g.text_extent_size(code).width) + zs(16)};
 						const bool last {k + 1 == c.subs.size()};
-						if(cx + cw > right - (last ? 0 : more_w + util::scale(6)))
+						if(cx + cw > right - (last ? 0 : more_w + zs(6)))
 							break;
 						const bool on {c.subs_sel.contains(c.subs[k].first)};
 						const size_t key {i * keys_per_card + 2 + k};
 						const bool chov {hover_btn == key};
 						pill(code, cx, chips_y, on ? on_accent : (chov ? text_fg : dim_fg), on ? accent : (chov ? accent : line_clr), on ? accent : fill, false);
 						buttons[key] = rectangle {cx, chips_y, static_cast<unsigned>(cw), static_cast<unsigned>(chip_h)};
-						cx += cw + util::scale(6);
+						cx += cw + zs(6);
 						shown++;
 					}
 					if(shown < c.subs.size())
@@ -938,7 +996,7 @@ private:
 				if(c.folder_state)
 				{
 					g.typeface(f_small);
-					const int bpad {util::scale(12)};
+					const int bpad {zs(12)};
 					const std::wstring qlabel {fit(g, L"Quality: " + (c.quality.empty() ? std::wstring {L"Default"} : c.quality), text_w - 2 * bpad)};
 					const int qw {std::min(text_w, static_cast<int>(g.text_extent_size(qlabel).width) + 2 * bpad)};
 					const rectangle qr {text_x + text_w - qw, btn_y, static_cast<unsigned>(qw), static_cast<unsigned>(btn_h)};
@@ -964,8 +1022,8 @@ private:
 				}
 				if(pct >= 0)
 				{
-					const int bh {util::scale(3)};
-					const rectangle track {x + R, body_bottom - util::scale(6), static_cast<unsigned>(std::max(1, geo.card_w - 2 * R)), static_cast<unsigned>(bh)};
+					const int bh {zs(3)};
+					const rectangle track {x + R, body_bottom - zs(6), static_cast<unsigned>(std::max(1, geo.card_w - 2 * R)), static_cast<unsigned>(bh)};
 					g.round_rectangle(track, 1, 1, line_clr, true, line_clr);
 					g.round_rectangle(rectangle {track.x, track.y, static_cast<unsigned>(std::max(1.0, track.width * std::clamp(pct, 0.0, 100.0) / 100.0)), track.height}, 1, 1, sclr, true, sclr);
 				}
@@ -976,9 +1034,9 @@ private:
 			{
 				g.typeface(f_small);
 				const int small_lh {static_cast<int>(g.text_extent_size(L"Ag").height)};
-				const int ppad {util::scale(10)};
-				const int ph {geo.path_h - util::scale(12)};
-				const rectangle pr {x + ppad, body_bottom + util::scale(2), static_cast<unsigned>(std::max(1, geo.card_w - 2 * ppad)), static_cast<unsigned>(ph)};
+				const int ppad {zs(10)};
+				const int ph {geo.path_h - zs(12)};
+				const rectangle pr {x + ppad, body_bottom + zs(2), static_cast<unsigned>(std::max(1, geo.card_w - 2 * ppad)), static_cast<unsigned>(ph)};
 				const bool fdrop {dragging && !drag_card && hover == i && drag_src != i};
 				const bool custom {c.folder_state == 2};
 				const bool fhov {hover_btn == i * keys_per_card};
@@ -986,10 +1044,10 @@ private:
 				const color pfill {fdrop || fhov ? fill.blend(accent, .15) : (dark ? fill.blend(colors::black, .45) : fill.blend(colors::white, .5))};
 				g.round_rectangle(pr, ph / 2, ph / 2, pborder, true, pfill);
 				const color icon_clr {custom || fdrop ? accent : dim_fg};
-				const int iw {util::scale(14)}, ih {util::scale(10)}, ix {pr.x + util::scale(12)}, iy {pr.y + (ph - ih) / 2};
-				g.rectangle(rectangle {ix, iy, static_cast<unsigned>(iw / 2), static_cast<unsigned>(util::scale(3))}, true, icon_clr);
-				g.round_rectangle(rectangle {ix, iy + util::scale(2), static_cast<unsigned>(iw), static_cast<unsigned>(ih - util::scale(2))}, 2, 2, icon_clr, true, icon_clr);
-				const int lx {ix + iw + util::scale(8)};
+				const int iw {zs(14)}, ih {zs(10)}, ix {pr.x + zs(12)}, iy {pr.y + (ph - ih) / 2};
+				g.rectangle(rectangle {ix, iy, static_cast<unsigned>(iw / 2), static_cast<unsigned>(zs(3))}, true, icon_clr);
+				g.round_rectangle(rectangle {ix, iy + zs(2), static_cast<unsigned>(iw), static_cast<unsigned>(ih - zs(2))}, 2, 2, icon_clr, true, icon_clr);
+				const int lx {ix + iw + zs(8)};
 				const std::wstring prefix {fdrop ? L"Drop here to use this folder:  " : (custom ? L"" : L"Default:  ")};
 				const std::wstring label {fit(g, prefix + c.folder, pr.x + static_cast<int>(pr.width) - ppad - lx)};
 				g.string({lx, pr.y + (ph - small_lh) / 2}, label, custom || fdrop ? accent : text_fg);
@@ -1002,10 +1060,10 @@ private:
 				g.typeface(f_badge);
 				const std::wstring t {c.group.empty() ? L"Drop: new group, same folder" : L"Drop: join this group"};
 				const auto ext {g.text_extent_size(t)};
-				const int bw {static_cast<int>(ext.width) + util::scale(20)}, bh {static_cast<int>(ext.height) + util::scale(10)};
+				const int bw {static_cast<int>(ext.width) + zs(20)}, bh {static_cast<int>(ext.height) + zs(10)};
 				const rectangle br {x + (geo.card_w - bw) / 2, y + (geo.body_h - bh) / 2, static_cast<unsigned>(bw), static_cast<unsigned>(bh)};
 				g.round_rectangle(br, bh / 2, bh / 2, accent, true, accent);
-				g.string({br.x + util::scale(10), br.y + util::scale(5)}, t, on_accent);
+				g.string({br.x + zs(10), br.y + zs(5)}, t, on_accent);
 			}
 
 			if(!c.thumb && on_need_thumb)
@@ -1018,9 +1076,9 @@ private:
 			g.typeface(f_badge);
 			const std::wstring t {L"Move to a group"};
 			const auto ext {g.text_extent_size(t)};
-			const rectangle br {drag_pos.x + util::scale(14), drag_pos.y + util::scale(14), ext.width + util::scale(16), ext.height + util::scale(8)};
+			const rectangle br {drag_pos.x + zs(14), drag_pos.y + zs(14), ext.width + zs(16), ext.height + zs(8)};
 			g.round_rectangle(br, br.height / 2, br.height / 2, text_fg, true, text_fg);
-			g.string({br.x + util::scale(8), br.y + util::scale(4)}, t, bg);
+			g.string({br.x + zs(8), br.y + zs(4)}, t, bg);
 		}
 
 		// selection box
@@ -1036,12 +1094,12 @@ private:
 		const int total {content_h};
 		if(total > view_h && view_h > 0)
 		{
-			const int track_h {view_h - 2 * util::scale(4)};
-			const int bar_h {std::max(util::scale(24), track_h * view_h / total)};
-			const int bar_y {util::scale(4) + (track_h - bar_h) * offset / std::max(1, total - view_h)};
-			const int bw {util::scale(4)};
+			const int track_h {view_h - 2 * zs(4)};
+			const int bar_h {std::max(zs(24), track_h * view_h / total)};
+			const int bar_y {zs(4) + (track_h - bar_h) * offset / std::max(1, total - view_h)};
+			const int bw {zs(4)};
 			const color bar_clr {dark ? bg.blend(colors::white, .35) : bg.blend(colors::black, .35)};
-			g.round_rectangle(rectangle {static_cast<int>(size().width) - bw - util::scale(3), bar_y, static_cast<unsigned>(bw), static_cast<unsigned>(bar_h)},
+			g.round_rectangle(rectangle {static_cast<int>(size().width) - bw - zs(3), bar_y, static_cast<unsigned>(bw), static_cast<unsigned>(bar_h)},
 				2, 2, bar_clr, true, bar_clr);
 		}
 	}

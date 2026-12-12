@@ -63,7 +63,7 @@ private:
 		thr_qitem_data, thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
-	const std::string ver_tag {"v2.20.0"}, title {"69-ytdlp-interface " + ver_tag/*.substr(0, 5)*/};
+	const std::string ver_tag {"v2.20.1"}, title {"69-ytdlp-interface " + ver_tag/*.substr(0, 5)*/};
 	const unsigned MINW {640}, MINH {480}; // min client area size
 	nana::drawerbase::listbox::item_proxy *last_selected {nullptr};
 	nana::timer tmsg, tqueue, t_load_qitem_data, t_url_flash;
@@ -240,6 +240,10 @@ private:
 	nana::place plc_queue {queue_panel};
 	widgets::Listbox lbq {queue_panel, &g_exiting};
 	thumb_grid tgrid {queue_panel};
+	// 69: thumbnail view toolbar: card size, fold / unfold all groups
+	widgets::Label l_cardsize {queue_panel, "Card size"};
+	widgets::Slider sl_cardsize {queue_panel};
+	widgets::Button btn_fold_all {queue_panel, "Collapse all groups", true}, btn_unfold_all {queue_panel, "Expand all groups", true};
 	widgets::Button btn_view {*this, "View: List", true};
 	nana::timer thumb_timer;
 	struct thumb_cache_t

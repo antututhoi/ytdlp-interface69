@@ -33,9 +33,29 @@ void GUI::make_form()
 	btn_view.tooltip("Switch the queue between the detailed list and a thumbnail view.");
 	btn_view.events().click([this] { queue_set_view(!conf.queue_thumbs); });
 
-	plc_queue.div("vert <lbq> <tgrid>");
+	plc_queue.div("vert <gridbar weight=34 <l_cardsize weight=70> <weight=8> <sl_cardsize weight=160> <> <btn_fold_all weight=150> <weight=8> <btn_unfold_all weight=140>> <lbq> <tgrid>");
 	plc_queue["lbq"] << lbq;
 	plc_queue["tgrid"] << tgrid;
+	plc_queue["l_cardsize"] << l_cardsize;
+	plc_queue["sl_cardsize"] << sl_cardsize;
+	plc_queue["btn_fold_all"] << btn_fold_all;
+	plc_queue["btn_unfold_all"] << btn_unfold_all;
+	// 69: card size slider (55..100 %) and fold / unfold all groups
+	sl_cardsize.maximum(45);
+	sl_cardsize.value(std::clamp(conf.card_zoom, 55, 100) - 55);
+	sl_cardsize.vernier([](unsigned, unsigned val) { return std::to_string(val + 55) + "%"; });
+	tgrid.zoom(std::clamp(conf.card_zoom, 55, 100) / 100.0);
+	sl_cardsize.events().value_changed([this]
+	{
+		conf.card_zoom = static_cast<int>(sl_cardsize.value()) + 55;
+		tgrid.zoom(conf.card_zoom / 100.0);
+	});
+	tgrid.collapsed = conf.collapsed_groups;
+	tgrid.on_collapse_changed = [this] { conf.collapsed_groups = tgrid.collapsed; };
+	btn_fold_all.events().click([this] { tgrid.collapse_all(true); });
+	btn_unfold_all.events().click([this] { tgrid.collapse_all(false); });
+	btn_fold_all.tooltip("Show only the group headers. Click a header to open or close one group.");
+	l_cardsize.text_align(nana::align::left, nana::align_v::center);
 	{
 		auto &mp {get_place()};
 		mp["btn_view"] << btn_view;

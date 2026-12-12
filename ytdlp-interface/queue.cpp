@@ -1801,6 +1801,7 @@ void GUI::queue_set_view(bool thumbnails, bool save)
 		conf.queue_thumbs = thumbnails;
 	btn_view.caption(thumbnails ? "View: Thumbnails" : "View: List");
 	plc_queue.field_display("lbq", !thumbnails);
+	plc_queue.field_display("gridbar", thumbnails);
 	plc_queue.field_display("tgrid", thumbnails);
 	plc_queue.collocate();
 	if(thumbnails)
@@ -1942,6 +1943,8 @@ void GUI::split_playlist(const std::wstring &url, bool remove_playlist_item)
 	{
 		set_items_folder(urls, folder);
 		lbq_erase_url_to_select = urls.front();
+		tgrid.collapsed.insert(group); // imported playlists start folded (click the header to open)
+		conf.collapsed_groups = tgrid.collapsed;
 	}
 	applog::write("group", L"playlist split into group \"" + group + L"\": " + std::to_wstring(urls.size()) + L" item(s)");
 	if(remove_playlist_item && !urls.empty())

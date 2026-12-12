@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <unordered_set>
+#include <set>
 #include <nana/gui.hpp>
 #include <iostream>
 #include <thread>
@@ -130,6 +131,8 @@ struct settings_t
 	// 69 v2.20: accent colour, playlists split into a group, English titles, automatic subtitle choice
 	std::string accent {"#8b7cf6"}, sub_pref {"en,vi"};
 	bool cb_auto_split {true}, cb_translate_titles {false}, cb_auto_subs {true};
+	int card_zoom {100};                       // card size in the thumbnail view, 55..100 %
+	std::set<std::wstring> collapsed_groups;   // groups shown folded (header only)
 	nana::rectangle winrect;
 	int dpi {96};
 	int embed_thumb_w {320}, embed_thumb_h {240}; // max size of the embedded cover art, 0 = keep original
