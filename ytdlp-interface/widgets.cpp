@@ -789,7 +789,7 @@ void Group::create(nana::window parent, std::string title)
 		const color fill {bgcolor()};
 		aa::rr(g, r, util::scale(18), util::scale(18), fill, true, fill);
 		g.typeface(paint::font_info {"Segoe UI Semibold", 10.5});
-		g.string({util::scale(16), util::scale(8)}, nana::to_wstring(title), theme::nimbus);
+		g.string({util::scale(16), util::scale(8)}, nana::to_wstring(this->title), theme::nimbus);
 	});
 }
 
