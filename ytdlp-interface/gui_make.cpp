@@ -400,7 +400,7 @@ void GUI::make_form_bottom()
 	gpopt.size({10, 10}); // workaround for weird caption display bug
 	gpopt.enable_format_caption(true);
 
-	gpopt.div(R"(vert margin=16
+	gpopt.div(R"(vert margin=[38,16,16,16]
 			<weight=22 l_out> <weight=24 l_outpath> <weight=14>
 			<weight=22 l_seg> <weight=26 <tbseg1> <weight=8> <l_seg_to weight=22> <weight=8> <tbseg2>> <weight=22 l_seghint> <weight=14>
 			<weight=26 <l_quality weight=96> <com_quality>> <weight=8>

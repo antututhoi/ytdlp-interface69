@@ -280,6 +280,31 @@ void cbox::create(nana::window parent, std::string_view text)
 	typeface(nana::paint::font_info {"Segoe UI", 12});
 	nana::API::effects_bground(*this, nana::effects::bground_transparent(0), 0);
 	events().expose([this] { refresh_theme(); });
+	// 69 v2.22: smooth rounded check box with the accent colour (drawn over the square one)
+	nana::drawing {*this}.draw([this](nana::paint::graphics &g)
+	{
+		using namespace nana;
+		auto parent {API::get_widget(this->parent())};
+		const color under {parent ? parent->bgcolor() : theme::fmbg};
+		const int H {static_cast<int>(g.height())};
+		const int d {util::scale(17)}, y {(H - d) / 2};
+		g.rectangle(rectangle {0, 0, static_cast<unsigned>(d + util::scale(3)), static_cast<unsigned>(H)}, true, under);
+		const rectangle r {1, y, static_cast<unsigned>(d), static_cast<unsigned>(d)};
+		const bool on {checked()}, en {enabled()};
+		const color acc {en ? theme::nimbus : theme::cbox_fg.blend(under, .5)};
+		if(on)
+		{
+			aa::rr(g, r, util::scale(5), util::scale(5), acc, true, acc);
+			const double lum {(acc.r() * 299 + acc.g() * 587 + acc.b() * 114) / 1000.0};
+			const color ck {lum > 150 ? color {"#141414"} : color {"#ffffff"}};
+			g.typeface(paint::font_info {"Segoe MDL2 Assets", 8});
+			const std::wstring s(1, L'\uE73E');
+			const auto e {g.text_extent_size(s)};
+			g.string({r.x + (d - static_cast<int>(e.width)) / 2, r.y + (d - static_cast<int>(e.height)) / 2}, s, ck);
+		}
+		else aa::rr(g, rectangle {r.x + 1, r.y + 1, r.width - 2, r.height - 2}, util::scale(5), util::scale(5),
+			en ? theme::cbox_fg.blend(under, .25) : theme::cbox_fg.blend(under, .6), false, under);
+	});
 }
 
 
@@ -753,6 +778,19 @@ void Group::create(nana::window parent, std::string title)
 	caption_align(nana::align::center);
 	refresh_theme();
 	events().expose([this] { refresh_theme(); });
+	// 69 v2.22: Material card instead of the framed box
+	nana::drawing {*this}.draw([this](nana::paint::graphics &g)
+	{
+		using namespace nana;
+		auto parent {API::get_widget(this->parent())};
+		const color under {parent ? parent->bgcolor() : theme::fmbg};
+		g.rectangle(true, under);
+		const rectangle r {0, 0, g.width(), g.height()};
+		const color fill {bgcolor()};
+		aa::rr(g, r, util::scale(18), util::scale(18), fill, true, fill);
+		g.typeface(paint::font_info {"Segoe UI Semibold", 10.5});
+		g.string({util::scale(16), util::scale(8)}, nana::to_wstring(title), theme::nimbus);
+	});
 }
 
 
@@ -760,21 +798,21 @@ nana::widget &Group::caption(std::string utf8)
 {
 	title = utf8;
 	widget::typeface(nana::paint::font_info{}); // workaround for bug: group.hpp declares undefined method `typeface`
-	return group::caption("<bold color=" + theme::gpfg + " size=11 font=\"Tahoma\"> " + utf8 + " </>");
+	nana::api::refresh_window(*this);
+	return group::caption(" "); // 69 v2.22: the title is drawn on the card itself
 }
 
 
 std::string Group::caption()
 {
-	auto cap {group::caption()};
-	auto pos1 {cap.find('>') + 2}, pos2 {cap.rfind('<') - 2};
-	return cap.substr(pos1, pos2 - pos1 + 1);
+	return title;
 }
 
 
 void Group::refresh_theme()
 {
-	bgcolor(theme::gpbg);
+	// 69 v2.22: a card just above the window colour (also in AMOLED, where gpbg is pure black)
+	bgcolor(theme::is_dark() ? theme::fmbg.blend(nana::colors::white, .06) : theme::fmbg.blend(nana::colors::black, .04));
 	caption(title);
 }
 
@@ -831,8 +869,40 @@ void Combox::create(nana::window parent)
 	events().expose([this] { refresh_theme(); });
 	nana::drawing {*this}.draw([this](nana::paint::graphics &g)
 	{
-		if(theme::is_dark())
-			g.rectangle(false, nana::color {"#999A9E"});
+		using namespace nana;
+		auto parent {API::get_widget(this->parent())};
+		const color under {parent ? parent->bgcolor() : theme::fmbg};
+		const rectangle r {0, 0, g.width(), g.height()};
+		const int R {util::scale(7)};
+		const color line {theme::is_dark() ? under.blend(colors::white, .28) : under.blend(colors::black, .3)};
+		const int aw {util::scale(24)};
+		auto chevron = [&](int x0)
+		{
+			g.typeface(paint::font_info {"Segoe MDL2 Assets", 8});
+			const std::wstring s(1, L'\uE70D');
+			const auto e {g.text_extent_size(s)};
+			g.string({x0 + (aw - static_cast<int>(e.width)) / 2, (static_cast<int>(g.height()) - static_cast<int>(e.height)) / 2}, s, theme::nimbus);
+		};
+		if(editable())
+		{
+			// keep the text editor, only round the frame and replace the arrow box
+			aa::round_mask(g, r, R, under);
+			aa::rr(g, r, R, R, line, false, line);
+			const rectangle ar {static_cast<int>(g.width()) - aw - 1, 1, static_cast<unsigned>(aw), g.height() - 2};
+			g.rectangle(ar, true, bgcolor());
+			chevron(ar.x);
+			return;
+		}
+		// 69 v2.22: draw the whole closed combo box (rounded field, text, accent chevron)
+		g.rectangle(true, under);
+		aa::rr(g, r, R, R, line, true, bgcolor());
+		g.typeface(typeface());
+		std::wstring shown {nana::to_wstring(caption())};
+		const auto te {g.text_extent_size(shown.empty() ? std::wstring {L"A"} : shown)};
+		while(!shown.empty() && static_cast<int>(g.text_extent_size(shown).width) > static_cast<int>(g.width()) - aw - util::scale(12))
+			shown.pop_back();
+		g.string({util::scale(8), (static_cast<int>(g.height()) - static_cast<int>(te.height)) / 2}, shown, enabled() ? fgcolor() : fgcolor().blend(under, .5));
+		chevron(static_cast<int>(g.width()) - aw - util::scale(2));
 	});
 }
 
@@ -865,9 +935,18 @@ void Textbox::create(nana::window parent, bool visible)
 	textbox::create(parent, visible);
 	refresh_theme();
 	events().expose([this] { refresh_theme(); });
-	nana::drawing {*this}.draw([](nana::paint::graphics &g)
+	nana::drawing {*this}.draw([this](nana::paint::graphics &g)
 	{
-		g.rectangle(false, nana::color {"#999A9E"});
+		// 69 v2.22: rounded frame, accent when focused
+		using namespace nana;
+		auto parent {API::get_widget(this->parent())};
+		const color under {parent ? parent->bgcolor() : theme::fmbg};
+		const rectangle r {0, 0, g.width(), g.height()};
+		const int R {util::scale(7)};
+		const bool focus {API::focus_window() == handle()};
+		const color line {focus ? theme::nimbus : theme::is_dark() ? under.blend(colors::white, .28) : under.blend(colors::black, .3)};
+		aa::round_mask(g, r, R, under);
+		aa::rr(g, r, R, R, line, false, line);
 	});
 }
 
