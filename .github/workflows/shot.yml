@@ -1,0 +1,144 @@
+name: Screenshots (test run)
+
+on:
+  push:
+    branches: [shot69]   # push any commit to the shot69 branch to get screenshots in the log
+
+jobs:
+  build:
+    runs-on: windows-2022   # Visual Studio 2022 -> toolset v143 (what the project file expects)
+    env:
+      TOOLSET: v143
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Unpack dependencies next to the project
+        shell: pwsh
+        run: 7z x "ytdlp-interface dependencies.7z" -o"." -y
+
+      - name: Restore cached libraries
+        id: libs
+        uses: actions/cache@v4
+        with:
+          path: |
+            nana/build/bin
+            libpng/x64/Release
+            bit7z/bin/x64
+            libjpeg-turbo-3.1.2/out/build/x64-Release
+          key: libs-${{ env.TOOLSET }}-${{ hashFiles('ytdlp-interface dependencies.7z') }}
+
+      - name: Build Nana
+        if: steps.libs.outputs.cache-hit != 'true'
+        run: msbuild nana\build\vc2022\nana.sln /m /nologo /v:m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=${{ env.TOOLSET }}
+
+      - name: Build libpng
+        if: steps.libs.outputs.cache-hit != 'true'
+        run: msbuild libpng\libpng.sln /m /nologo /v:m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=${{ env.TOOLSET }}
+
+      - name: Build bit7z
+        if: steps.libs.outputs.cache-hit != 'true'
+        run: msbuild bit7z\bit7z.sln /m /nologo /v:m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=${{ env.TOOLSET }}
+
+      - name: Build libjpeg-turbo
+        if: steps.libs.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $src = "libjpeg-turbo-3.1.2"
+          $out = "$src/out/build/x64-Release"
+          cmake -S $src -B $out -G "Visual Studio 17 2022" -A x64 -DENABLE_SHARED=FALSE -DWITH_SIMD=0 -DWITH_JAVA=0
+          cmake --build $out --config Release --target turbojpeg-static
+          # the project looks for the .lib directly in x64-Release
+          Copy-Item "$out/Release/*.lib" $out -Force
+
+      - name: Show library inventory
+        shell: pwsh
+        run: |
+          Get-ChildItem nana/build/bin/*.lib, libpng/x64/Release/*.lib, bit7z/bin/x64/*.lib, libjpeg-turbo-3.1.2/out/build/x64-Release/*.lib | Select-Object FullName, Length
+
+      - name: Build ytdlp-interface
+        id: appbuild
+        shell: pwsh
+        run: |
+          msbuild ytdlp-interface\ytdlp-interface.sln /m /nologo /v:m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=$env:TOOLSET 2>&1 | Tee-Object -FilePath build.log
+          exit $LASTEXITCODE
+
+      - name: Run the program and take screenshots
+        shell: pwsh
+        env:
+          CLICKS: '0,1,2,3,4,5,6,7,8,9'
+        run: |
+          try { Set-DisplayResolution -Width 1600 -Height 1000 -Force -ErrorAction Stop } catch { Write-Output "resolution: $_" }
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          Add-Type -TypeDefinition @"
+          using System; using System.Runtime.InteropServices; using System.Text;
+          public class W {
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);
+            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool r);
+            public struct RECT { public int L, T, R, B; }
+            public struct POINT { public int X, Y; }
+            public static IntPtr Find(string part) {
+              IntPtr found = IntPtr.Zero;
+              EnumWindows((h, l) => { var sb = new StringBuilder(512); GetWindowText(h, sb, 512);
+                if (IsWindowVisible(h) && sb.ToString().Contains(part)) { found = h; return false; } return true; }, IntPtr.Zero);
+              return found;
+            }
+            public static string Titles() {
+              var all = new StringBuilder();
+              EnumWindows((h, l) => { var sb = new StringBuilder(512); GetWindowText(h, sb, 512);
+                if (IsWindowVisible(h) && sb.Length > 0) all.Append(sb.ToString()).Append(" | "); return true; }, IntPtr.Zero);
+              return all.ToString();
+            }
+          }
+          "@
+          function Shot($name, $h) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $x = 0; $y = 0; $w = $b.Width; $hh = $b.Height
+            if ($h -and $h -ne [IntPtr]::Zero) { $r = New-Object W+RECT; [void][W]::GetWindowRect($h, [ref]$r); $x = [Math]::Max(0,$r.L); $y = [Math]::Max(0,$r.T); $w = [Math]::Min($b.Width,$r.R) - $x; $hh = [Math]::Min($b.Height,$r.B) - $y }
+            $bmp = New-Object System.Drawing.Bitmap $w, $hh
+            $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
+            $ms = New-Object IO.MemoryStream; $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+            $s = [Convert]::ToBase64String($ms.ToArray())
+            Write-Output "SHOT-BEGIN $name"
+            for ($i = 0; $i -lt $s.Length; $i += 8000) { Write-Output ("SHOT " + $s.Substring($i, [Math]::Min(8000, $s.Length - $i))) }
+            Write-Output "SHOT-END $name"
+          }
+          function ClickClient($h, $cx, $cy) {
+            $p = New-Object W+POINT; $p.X = $cx; $p.Y = $cy; [void][W]::ClientToScreen($h, [ref]$p)
+            [void][W]::SetCursorPos($p.X, $p.Y); Start-Sleep -Milliseconds 150
+            [W]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60; [W]::mouse_event(4, 0, 0, 0, 0)
+          }
+          New-Item -ItemType Directory -Force run | Out-Null
+          Copy-Item ytdlp-interface/x64/Release/69-ytdlp-interface.exe run/
+          $p = Start-Process -FilePath run/69-ytdlp-interface.exe -PassThru
+          Start-Sleep -Seconds 10
+          Write-Output ("windows: " + [W]::Titles())
+          $main = [W]::Find("69-ytdlp-interface")
+          Shot "main" $main
+          [void][W]::SetForegroundWindow($main); Start-Sleep -Milliseconds 500
+          [System.Windows.Forms.SendKeys]::SendWait("^s"); Start-Sleep -Seconds 3
+          Write-Output ("windows: " + [W]::Titles())
+          $set = [W]::Find("- settings")
+          if ($set -eq [IntPtr]::Zero) { Shot "no-settings" $null; exit 0 }
+          [void][W]::MoveWindow($set, 20, 10, 1000, 780, $true); Start-Sleep -Seconds 1
+          $scale = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width / [System.Windows.Forms.SystemInformation]::PrimaryMonitorSize.Width
+          foreach ($c in ($env:CLICKS -split ',')) {
+            $n = [int]$c
+            ClickClient $set 50 (18 + $n * 66 + 24); Start-Sleep -Milliseconds 1200
+            Shot ("page$n-top") $set
+            $pt = New-Object W+POINT; $pt.X = 600; $pt.Y = 400; [void][W]::ClientToScreen($set, [ref]$pt); [void][W]::SetCursorPos($pt.X, $pt.Y); Start-Sleep -Milliseconds 200
+            for ($k = 0; $k -lt 6; $k++) { [W]::mouse_event(0x800, 0, 0, -120, 0); Start-Sleep -Milliseconds 80 }
+            Start-Sleep -Milliseconds 600
+            Shot ("page$n-down") $set
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
