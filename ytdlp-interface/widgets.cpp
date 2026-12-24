@@ -291,6 +291,7 @@ void cbox::create(nana::window parent, std::string_view text)
 		g.rectangle(rectangle {0, 0, static_cast<unsigned>(d + util::scale(3)), static_cast<unsigned>(H)}, true, under);
 		const rectangle r {1, y, static_cast<unsigned>(d), static_cast<unsigned>(d)};
 		const bool on {checked()}, en {enabled()};
+		const auto old_font {g.typeface()}; // the check box draws its own text with this font later
 		const color acc {en ? theme::nimbus : theme::cbox_fg.blend(under, .5)};
 		if(on)
 		{
@@ -304,6 +305,7 @@ void cbox::create(nana::window parent, std::string_view text)
 		}
 		else aa::rr(g, rectangle {r.x + 1, r.y + 1, r.width - 2, r.height - 2}, util::scale(5), util::scale(5),
 			en ? theme::cbox_fg.blend(under, .25) : theme::cbox_fg.blend(under, .6), false, under);
+		g.typeface(old_font);
 	});
 }
 
@@ -788,8 +790,10 @@ void Group::create(nana::window parent, std::string title)
 		const rectangle r {0, 0, g.width(), g.height()};
 		const color fill {bgcolor()};
 		aa::rr(g, r, util::scale(18), util::scale(18), fill, true, fill);
+		const auto old_font {g.typeface()};
 		g.typeface(paint::font_info {"Segoe UI Semibold", 10.5});
 		g.string({util::scale(16), util::scale(8)}, nana::to_wstring(this->title), theme::nimbus);
+		g.typeface(old_font);
 	});
 }
 
@@ -876,6 +880,7 @@ void Combox::create(nana::window parent)
 		const int R {util::scale(7)};
 		const color line {theme::is_dark() ? under.blend(colors::white, .28) : under.blend(colors::black, .3)};
 		const int aw {util::scale(24)};
+		const auto old_font {g.typeface()};
 		auto chevron = [&](int x0)
 		{
 			g.typeface(paint::font_info {"Segoe MDL2 Assets", 8});
@@ -891,18 +896,21 @@ void Combox::create(nana::window parent)
 			const rectangle ar {static_cast<int>(g.width()) - aw - 1, 1, static_cast<unsigned>(aw), g.height() - 2};
 			g.rectangle(ar, true, bgcolor());
 			chevron(ar.x);
+			g.typeface(old_font);
 			return;
 		}
 		// 69 v2.22: draw the whole closed combo box (rounded field, text, accent chevron)
 		g.rectangle(true, under);
 		aa::rr(g, r, R, R, line, true, bgcolor());
-		g.typeface(typeface());
+		g.typeface(paint::font_info {"Segoe UI", 10});
 		std::wstring shown {nana::to_wstring(caption())};
 		const auto te {g.text_extent_size(shown.empty() ? std::wstring {L"A"} : shown)};
 		while(!shown.empty() && static_cast<int>(g.text_extent_size(shown).width) > static_cast<int>(g.width()) - aw - util::scale(12))
 			shown.pop_back();
-		g.string({util::scale(8), (static_cast<int>(g.height()) - static_cast<int>(te.height)) / 2}, shown, enabled() ? fgcolor() : fgcolor().blend(under, .5));
+		const color txt {theme::is_dark() ? color {"#ececf1"} : color {"#1b1b1f"}};
+		g.string({util::scale(8), (static_cast<int>(g.height()) - static_cast<int>(te.height)) / 2}, shown, enabled() ? txt : txt.blend(under, .5));
 		chevron(static_cast<int>(g.width()) - aw - util::scale(2));
+		g.typeface(old_font);
 	});
 }
 
