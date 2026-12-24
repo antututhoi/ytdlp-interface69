@@ -1514,13 +1514,15 @@ do that. That feature can be useful in certain cases, but yt-dlp does a good job
 void GUI::make_updater_page(themed_form &parent)
 {
 	updater.div(R"(vert
-		<weight=5> <sep1 weight=3> <weight=20>
-		<weight=30 <l_ver weight=101> <weight=10> <l_vertext> <weight=20> <btn_changes weight=150> >
-		<weight=15> <cb_startup weight=25>
-		<weight=15> <cb_selfonly weight=25>
-		<weight=20>
-		<weight=30 <btn_update weight=100> <weight=20> <prog> > <weight=25>
-		<sep2 weight=3> <weight=20>
+		<selfupd vert weight=213
+			<weight=5> <sep1 weight=3> <weight=20>
+			<weight=30 <l_ver weight=101> <weight=10> <l_vertext> <weight=20> <btn_changes weight=150> >
+			<weight=15> <cb_startup weight=25>
+			<weight=15> <cb_selfonly weight=25>
+			<weight=20>
+			<weight=30 <btn_update weight=100> <weight=20> <prog> > <weight=25>
+		>
+		<weight=5> <sep2 weight=3> <weight=20>
 		<weight=25 <l_ytdlp weight=132> <weight=10> <l_ytdlp_path> > <weight=20>
 		<weight=25 <l_ffmpeg weight=132> <weight=10> <l_ffmpeg_path> > <weight=20>
 		<weight=30 <l_ver_ytdlp weight=170> <weight=10> <l_ytdlp_text> > <weight=11>
@@ -1544,6 +1546,9 @@ void GUI::make_updater_page(themed_form &parent)
 
 	if(win7 || !X64)
 		updater.get_place().field_display("deno_section", false);
+
+	// 69 v2.21: the program updater would replace this modded build with the original ytdlp-interface, so it is hidden
+	updater.get_place().field_display("selfupd", false);
 
 	l_ytdlp.create(updater, "Path to yt-dlp:");
 	l_ffmpeg.create(updater, "FFmpeg folder:");

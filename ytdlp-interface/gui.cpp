@@ -175,8 +175,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 	else if(conf.cbtheme == 0) dark_theme(true);
 	if(conf.cbtheme == 1) dark_theme(false);
 
-	if(conf.get_releases_at_startup)
-		get_releases(*this);
+	// 69 v2.21: no check for new versions of the original program (its update would replace this modded build)
 	caption(title);
 	snap(conf.cbsnap);
 	snap_fit(true);

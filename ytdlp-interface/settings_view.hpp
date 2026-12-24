@@ -845,7 +845,6 @@ private:
 						zones.push_back({sr, idx, static_cast<int>(k)});
 						sx += ws[k];
 					}
-					rr(whole, sh / 2, outline, false, outline);
 					break;
 				}
 				case C::choice:

@@ -320,6 +320,12 @@ bool Button::btn_bg::draw(nana::paint::graphics &g, const nana::color &bg,
 		break;
 	}
 	{
+		// 69 v2.21: paint the corners with the parent's colour first (they were black in the light theme)
+		color under {theme::fmbg};
+		if(owner)
+			if(auto parent {nana::api::get_parent_window(*owner)})
+				under = nana::api::bgcolor(parent);
+		g.rectangle(r, true, under);
 		const unsigned rad {(std::min)(r.height / 2, 18u)}; // 69 v2.20: pill shaped buttons
 		g.round_rectangle(r, rad, rad, edge, true, fill);
 	}

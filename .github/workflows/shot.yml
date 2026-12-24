@@ -67,7 +67,7 @@ jobs:
       - name: Run the program and take screenshots
         shell: pwsh
         env:
-          CLICKS: '0,1,2,3,4,5,6,7,8,9'
+          STEPS: 'c6:647:170,p0,p1,p2,p4,p5,p6,p7,c6:440:170,p1'
         run: |
           try { Set-DisplayResolution -Width 1600 -Height 1000 -Force -ErrorAction Stop } catch { Write-Output "resolution: $_" }
           Add-Type -AssemblyName System.Windows.Forms,System.Drawing
@@ -132,13 +132,20 @@ jobs:
           if ($set -eq [IntPtr]::Zero) { Shot "no-settings" $null; exit 0 }
           [void][W]::MoveWindow($set, 20, 10, 1000, 780, $true); Start-Sleep -Seconds 1
           $scale = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width / [System.Windows.Forms.SystemInformation]::PrimaryMonitorSize.Width
-          foreach ($c in ($env:CLICKS -split ',')) {
-            $n = [int]$c
-            ClickClient $set 50 (18 + $n * 66 + 24); Start-Sleep -Milliseconds 1200
-            Shot ("page$n-top") $set
+          # steps: pN = open page N and take 2 shots (top, scrolled), cN:X:Y = open page N and click at X,Y (client pixels)
+          $i = 0
+          foreach ($c in ($env:STEPS -split ',')) {
+            $i++
+            $parts = $c.Substring(1) -split ':'
+            $n = [int]$parts[0]
+            ClickClient $set 50 (18 + $n * 66 + 24); Start-Sleep -Milliseconds 1000
+            if ($c[0] -eq 'c') { ClickClient $set ([int]$parts[1]) ([int]$parts[2]); Start-Sleep -Milliseconds 1500; continue }
+            Shot ("s{0:d2}-page$n-top" -f $i) $set
             $pt = New-Object W+POINT; $pt.X = 600; $pt.Y = 400; [void][W]::ClientToScreen($set, [ref]$pt); [void][W]::SetCursorPos($pt.X, $pt.Y); Start-Sleep -Milliseconds 200
             for ($k = 0; $k -lt 6; $k++) { [W]::mouse_event(0x800, 0, 0, -120, 0); Start-Sleep -Milliseconds 80 }
             Start-Sleep -Milliseconds 600
-            Shot ("page$n-down") $set
+            Shot ("s{0:d2}-page$n-down" -f $i) $set
           }
+          [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep -Seconds 2
+          Shot "main-after" $main
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
