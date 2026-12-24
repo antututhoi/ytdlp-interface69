@@ -348,7 +348,7 @@ private:
 				edit.move(nana::rectangle {r.x, r.y - offset, r.width, r.height});
 				edit.typeface(nana::paint::font_info {it.mono ? "Consolas" : "Segoe UI", 10});
 				edit.caption(it.get_s ? it.get_s() : std::string {});
-				edit.bgcolor(::widgets::theme::tbbg);
+				edit.bgcolor(::widgets::theme::is_dark() ? ::widgets::theme::fmbg.blend(nana::colors::white, .08) : nana::color {"#ffffff"});
 				edit.fgcolor(::widgets::theme::tbfg);
 				edit_idx = h.idx;
 				edit.show();
