@@ -9,8 +9,10 @@ void GUI::make_form()
 	using namespace nana;
 	queue_make_listbox();
 
-	div(R"(vert margin=14
-			<weight=34 <btn_settings weight=106> <weight=12> <l_url> <weight=12> <btn_view weight=140> <weight=10> <btn_qact weight=126> <weight=10> <expcol weight=24>>
+	div(R"(<main_rail weight=96> <vert margin=[14,14,14,10]
+			<weight=38 <l_url> <weight=10> <btn_add weight=96> <weight=12> <btn_view weight=140> <weight=10> <btn_qact weight=126> <weight=10> <expcol weight=24>>
+			<weight=12>
+			<kpis weight=62>
 			<weight=12>
 			<Main <Top> <gpopt_spacer weight=14> <side vert weight=372 <gpopt weight=470> <minilog_spacer weight=8> <minilog min=92>>>
 			<weight=12>
@@ -21,7 +23,7 @@ void GUI::make_form()
 				<weight=35 <btnclear weight=180> <> <btncopy weight=320> <btncopy_spacer weight=10>
 					<btn_ytfmtlist weight=185> <ytfm_spacer weight=10> <btnq weight=175> <weight=10> <btndl weight=200>>
 			>
-		)");
+		>)");
 	(*this)["Top"].fasten(queue_panel).fasten(outbox).fasten(overlay);
 
 	make_form_bottom();
@@ -61,11 +63,15 @@ void GUI::make_form()
 		mp["btn_view"] << btn_view;
 		mp["l_url"] << l_url;
 		mp["btn_qact"] << btn_qact;
-		mp["btn_settings"] << btn_settings;
+		btn_settings.hide(); // 69 v2.22: Settings is in the side menu now
+		mp["main_rail"] << main_rail;
+		mp["kpis"] << kpis;
+		mp["btn_add"] << btn_add;
 		mp["expcol"] << expcol;
 		mp["minilog"] << minilog;
 	}
 	queue_setup_thumb_grid();
+	make_main_rail();
 	queue_set_view(conf.queue_thumbs, false);
 
 	apply_theme(::widgets::theme::is_dark());

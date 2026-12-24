@@ -2058,3 +2058,150 @@ void GUI::request_title_translation(const std::wstring &url, const std::string &
 			PostMessage(hwnd_main, WM_REFRESH, reinterpret_cast<WPARAM>(grid_handle), 0);
 	}).detach();
 }
+
+
+
+// 69 v2.22: new main layout ------------------------------------------------------------------------------
+int GUI::item_state(const std::wstring &url, const std::string &status)
+{
+	if(bottoms.contains(url) && bottoms.at(url).started)
+		return 0;
+	if(status == "done" || status == "already downloaded")
+		return 2;
+	if(status.starts_with("error"))
+		return 3;
+	return 1;
+}
+
+
+void GUI::make_main_rail()
+{
+	main_rail.add(L'\uE8FD', "Queue");
+	main_rail.add(L'\uE756', "Output");
+	main_rail.add(L'\uE8B2', "Formats");
+	main_rail.add(L'\uE713', "Settings");
+	main_rail.select(0);
+	main_rail.on_select = [this](size_t n)
+	{
+		const bool output_showing {!queue_panel.visible()};
+		if(n == 0 && output_showing)
+			show_queue();
+		else if(n == 1 && !output_showing)
+			show_output();
+		else if(n == 2)
+		{
+			main_rail.select(output_showing ? 1 : 0);
+			if(btn_ytfmtlist.enabled())
+				btn_ytfmtlist.events().click.emit({}, btn_ytfmtlist);
+			else (widgets::msgbox {*this, "Formats"} << "Select a queue item first (its formats are read when it is added).")();
+		}
+		else if(n == 3)
+		{
+			main_rail.select(output_showing ? 1 : 0);
+			fm_settings();
+		}
+	};
+
+	btn_add.tooltip("Add the link that is in the clipboard (same as clicking the link box).");
+	btn_add.events().click([this] { l_url.events().mouse_up.emit({}, l_url); });
+
+	kpis.source = [this]
+	{
+		int count[4] {0, 0, 0, 0};
+		double speed {0};
+		for(size_t cat {0}; cat < lbq.size_categ(); cat++)
+			for(auto item : lbq.at(cat))
+			{
+				const std::wstring url {item.value<lbqval_t>().url};
+				const int st {item_state(url, item.text(3))};
+				count[st]++;
+				if(st == 0)
+					speed += bottoms.at(url).speed.load();
+			}
+		auto fmt_speed = [](double b)
+		{
+			char buf[32];
+			if(b >= 1048576)
+				snprintf(buf, sizeof buf, "%.1f MB/s", b / 1048576);
+			else if(b >= 1024)
+				snprintf(buf, sizeof buf, "%.0f KB/s", b / 1024);
+			else return std::string {"Idle"};
+			return std::string {buf};
+		};
+		std::vector<kpi_bar::box> v
+		{
+			{L'\uE896', std::to_string(count[0]), "Downloading", 0},
+			{L'\uE823', std::to_string(count[1]), "Waiting", 0},
+			{L'\uE73E', std::to_string(count[2]), "Done", 1},
+		};
+		if(count[3])
+			v.push_back({L'\uE711', std::to_string(count[3]), "Failed", 2});
+		else v.push_back({L'\uEC4A', count[0] ? fmt_speed(speed) : std::string {"Idle"}, "Speed", 0});
+		return v;
+	};
+	kpis.on_click = [this](int n)
+	{
+		if(n == 3)
+		{
+			bool failed {false};
+			for(size_t cat {0}; cat < lbq.size_categ() && !failed; cat++)
+				for(auto item : lbq.at(cat))
+					if(item.text(3).starts_with("error")) { failed = true; break; }
+			if(!failed)
+				return; // the speed box
+		}
+		if(!queue_panel.visible())
+			show_queue();
+		if(conf.queue_thumbs)
+		{
+			// cards: show only this kind (click again = show everything)
+			queue_filter = queue_filter == n ? -1 : n;
+			kpis.active = queue_filter;
+			tgrid.relayout();
+			kpis.update();
+		}
+		else
+		{
+			// list: select the items of this kind
+			lbq.auto_draw(false);
+			for(auto &ip : lbq.selected())
+				lbq.at(ip).select(false);
+			for(size_t cat {0}; cat < lbq.size_categ(); cat++)
+				for(auto item : lbq.at(cat))
+					if(item_state(item.value<lbqval_t>().url, item.text(3)) == n)
+						item.select(true);
+			lbq.auto_draw(true);
+		}
+	};
+	tgrid.show = [this](size_t i)
+	{
+		if(queue_filter < 0)
+			return true;
+		auto cat {lbq.at(0)};
+		if(i >= cat.size())
+			return true;
+		auto item {cat.at(i)};
+		return item_state(item.value<lbqval_t>().url, item.text(3)) == queue_filter;
+	};
+	kpi_timer.interval(std::chrono::milliseconds {800});
+	kpi_timer.elapse([this]
+	{
+		if(g_exiting)
+			return;
+		kpis.update();
+		if(queue_filter >= 0 && conf.queue_thumbs)
+		{
+			static std::string last;
+			std::string sig;
+			auto cat {lbq.at(0)};
+			for(auto item : cat)
+				sig += static_cast<char>('0' + item_state(item.value<lbqval_t>().url, item.text(3)));
+			if(sig != last)
+			{
+				last = sig;
+				tgrid.relayout();
+			}
+		}
+	});
+	kpi_timer.start();
+}

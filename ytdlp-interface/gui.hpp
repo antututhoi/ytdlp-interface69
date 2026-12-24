@@ -11,6 +11,7 @@
 
 #include "widgets.hpp"
 #include "thumbgrid.hpp"
+#include "rail.hpp" // 69 v2.22: side menu + stat boxes
 #include <mutex>
 #include <set>
 #include "themed_form.hpp"
@@ -63,7 +64,7 @@ private:
 		thr_qitem_data, thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
-	const std::string ver_tag {"v2.21.0"}, title {"69-ytdlp-interface " + ver_tag/*.substr(0, 5)*/};
+	const std::string ver_tag {"v2.22.0"}, title {"69-ytdlp-interface " + ver_tag/*.substr(0, 5)*/};
 	const unsigned MINW {640}, MINH {480}; // min client area size
 	nana::drawerbase::listbox::item_proxy *last_selected {nullptr};
 	nana::timer tmsg, tqueue, t_load_qitem_data, t_url_flash;
@@ -100,6 +101,7 @@ private:
 			is_scplaylist {false}, cbtime {false}, cbthumb {false}, cbsubs {false}, cbkeyframes {false}, cbmp3 {false}, cbargs {false};
 
 		std::atomic_bool working {false}, graceful_exit {false}, working_info {true}, started {false};
+		std::atomic<double> speed {0}; // 69 v2.22: bytes per second of the running download
 		fs::path outpath, outfile, merger_path, download_path, printed_path;
 		fs::path custom_outpath; // the item's own download folder (empty = use the default folder)
 		int quality {0}; // index into quality_options (0 = use the preference from the settings)
@@ -274,6 +276,14 @@ private:
 	widgets::Button btn_qact {*this, "Queue actions", true}, btn_settings {*this, "Settings", true};
 	std::wstring qurl;
 	widgets::path_label l_url {*this, &qurl};
+	// 69 v2.22: new main layout - side menu, "+ Add" button, stat boxes that filter the cards
+	nav_rail main_rail {*this};
+	kpi_bar kpis {*this};
+	widgets::Button btn_add {*this, "+  Add"};
+	nana::timer kpi_timer;
+	int queue_filter {-1}; // -1 all, 0 downloading, 1 waiting, 2 done, 3 failed
+	int item_state(const std::wstring &url, const std::string &status); // same numbers as queue_filter
+	void make_main_rail();
 	std::unordered_map<std::string, favicon_t> favicons;
 
 

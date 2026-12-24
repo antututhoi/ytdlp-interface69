@@ -836,6 +836,24 @@ bool GUI::process_queue_item(std::wstring url)
 			{
 				if(text.find("Unknown B/s") != -1)
 					return;
+				// 69 v2.22: "... at 2.34MiB/s ETA ..." -> bytes per second for the stat boxes
+				if(auto at {text.find(" at ")}; at != std::string::npos)
+				{
+					try
+					{
+						size_t used {0};
+						const auto rest {text.substr(at + 4)};
+						const auto lead {rest.find_first_not_of(' ')};
+						if(lead != std::string::npos)
+						{
+							const double v {std::stod(rest.substr(lead), &used)};
+							const auto unit {rest.substr(lead + used, 4)};
+							const double mul {unit.starts_with("GiB") ? 1073741824.0 : unit.starts_with("MiB") ? 1048576.0 : unit.starts_with("KiB") ? 1024.0 : 1.0};
+							bottom.speed = v * mul;
+						}
+					}
+					catch(...) {}
+				}
 
 				const bool current {url == qurl};
 
@@ -2088,6 +2106,7 @@ void GUI::show_queue(bool freeze_redraw)
 	outbox.hide();
 	overlay.hide();
 	queue_panel.show();
+	main_rail.select(0); // 69 v2.22
 	if(freeze_redraw)
 		SendMessage(hwnd, WM_SETREDRAW, TRUE, 0);
 	SendMessage(hwnd, WM_REFRESH, reinterpret_cast<WPARAM>(handle()), 0);
@@ -2107,6 +2126,7 @@ void GUI::show_output()
 	plc.field_display("minilog_spacer", false);
 	plc.collocate();
 	queue_panel.hide();
+	main_rail.select(1); // 69 v2.22
 	outbox.show(curbot.url);
 	outbox.highlight(conf.kwhilite);
 	outbox.enable_caret();
