@@ -1,4 +1,5 @@
 #pragma once
+#include "aa.hpp"
 #include <functional>
 #include <string>
 #include <algorithm>
@@ -568,20 +569,7 @@ private:
 	// pixels outside a rounded corner get the colour of what's behind the card
 	static void round_mask(nana::paint::graphics &g, const nana::rectangle &r, int rad, const nana::color &outside)
 	{
-		const int w {static_cast<int>(r.width)}, h {static_cast<int>(r.height)};
-		rad = std::min(rad, std::min(w, h) / 2);
-		for(int dy {0}; dy < rad; dy++)
-		{
-			const double yy {rad - dy - 0.5};
-			const int dx {rad - static_cast<int>(std::floor(std::sqrt(std::max(0.0, static_cast<double>(rad) * rad - yy * yy)) + 0.5))};
-			if(dx <= 0)
-				continue;
-			const unsigned uw {static_cast<unsigned>(dx)};
-			g.rectangle(nana::rectangle {r.x, r.y + dy, uw, 1}, true, outside);
-			g.rectangle(nana::rectangle {r.x + w - dx, r.y + dy, uw, 1}, true, outside);
-			g.rectangle(nana::rectangle {r.x, r.y + h - 1 - dy, uw, 1}, true, outside);
-			g.rectangle(nana::rectangle {r.x + w - dx, r.y + h - 1 - dy, uw, 1}, true, outside);
-		}
+		aa::round_mask(g, r, rad, outside); // 69 v2.21: smooth corners
 	}
 
 	// "youtube.com" -> "YOUTUBE"
@@ -737,11 +725,11 @@ private:
 			const int ph {badge_lh + zs(6)}, dotw {dot ? zs(10) : 0};
 			const int pw {static_cast<int>(ext.width) + zs(16) + dotw};
 			const rectangle pr {px, py, static_cast<unsigned>(pw), static_cast<unsigned>(ph)};
-			g.round_rectangle(pr, ph / 2, ph / 2, border, true, fill);
+			aa::rr(g, pr, ph / 2, ph / 2, border, true, fill);
 			if(dot)
 			{
 				const int ds {zs(6)};
-				g.round_rectangle(rectangle {px + zs(8), py + (ph - ds) / 2, static_cast<unsigned>(ds), static_cast<unsigned>(ds)}, ds / 2, ds / 2, fg, true, fg);
+				aa::rr(g, rectangle {px + zs(8), py + (ph - ds) / 2, static_cast<unsigned>(ds), static_cast<unsigned>(ds)}, ds / 2, ds / 2, fg, true, fg);
 			}
 			g.string({px + zs(8) + dotw, py + zs(3)}, text, fg);
 			return pw;
@@ -760,7 +748,7 @@ private:
 			{
 				const bool drop_target {dragging && drag_card && hover_header == slot.group};
 				if(drop_target)
-					g.round_rectangle(r, R, R, accent, true, bg.blend(accent, dark ? .16 : .12));
+					aa::rr(g, r, R, R, accent, true, bg.blend(accent, dark ? .16 : .12));
 				else g.line(point {r.x, r.y + static_cast<int>(r.height) - 1}, point {r.x + static_cast<int>(r.width) - 1, r.y + static_cast<int>(r.height) - 1}, line_clr);
 				int hx {r.x + (drop_target ? pad : 0)};
 				{
@@ -791,11 +779,11 @@ private:
 				const int bw {static_cast<int>(g.text_extent_size(blabel).width) + zs(42)};
 				const rectangle br {r.x + static_cast<int>(r.width) - bw - (drop_target ? pad : 0), r.y + (static_cast<int>(r.height) - bh) / 2, static_cast<unsigned>(bw), static_cast<unsigned>(bh)};
 				const bool bhov {hover_hbtn == slot.group};
-				g.round_rectangle(br, bh / 2, bh / 2, bhov ? accent : line_clr, true, bhov ? bg.blend(accent, .14) : bg.blend(colors::white, dark ? .05 : 0));
+				aa::rr(g, br, bh / 2, bh / 2, bhov ? accent : line_clr, true, bhov ? bg.blend(accent, .14) : bg.blend(colors::white, dark ? .05 : 0));
 				{
 					const int iw {zs(14)}, ih {zs(10)}, ix {br.x + zs(12)}, iy {br.y + (bh - ih) / 2};
 					g.rectangle(rectangle {ix, iy, static_cast<unsigned>(iw / 2), static_cast<unsigned>(zs(3))}, true, accent);
-					g.round_rectangle(rectangle {ix, iy + zs(2), static_cast<unsigned>(iw), static_cast<unsigned>(ih - zs(2))}, 2, 2, accent, true, accent);
+					aa::rr(g, rectangle {ix, iy + zs(2), static_cast<unsigned>(iw), static_cast<unsigned>(ih - zs(2))}, 2, 2, accent, true, accent);
 				}
 				g.string({br.x + zs(32), br.y + (bh - small_lh) / 2}, blabel, text_fg);
 				header_btns[slot.group] = br;
@@ -827,9 +815,9 @@ private:
 			g.rectangle(r, true, fill);
 			g.gradual_rectangle(rectangle {r.x, r.y, r.width, static_cast<unsigned>(geo.body_h * 3 / 4)}, fill.blend(sclr, dark ? (skind ? .26 : .14) : .12), fill, true);
 			round_mask(g, r, R, bg);
-			g.round_rectangle(r, R, R, edge, false, edge);
+			aa::rr(g, r, R, R, edge, false, edge);
 			if(drop_target)
-				g.round_rectangle(rectangle {r.x + 1, r.y + 1, r.width - 2, r.height - 2}, R, R, accent, false, accent);
+				aa::rr(g, rectangle {r.x + 1, r.y + 1, r.width - 2, r.height - 2}, R, R, accent, false, accent);
 
 			// thumbnail (left, or on top when the window is narrow), rounded
 			const rectangle tr {x + pad, y + pad, static_cast<unsigned>(geo.thumb_w), static_cast<unsigned>(geo.thumb_h)};
@@ -868,7 +856,7 @@ private:
 				const auto bext {g.text_extent_size(text)};
 				const int bw {static_cast<int>(bext.width) + zs(12)}, bh {static_cast<int>(bext.height) + zs(4)};
 				const rectangle br {right_align ? bx - bw : bx, by - (right_align ? bh : 0), static_cast<unsigned>(bw), static_cast<unsigned>(bh)};
-				g.round_rectangle(br, bh / 2, bh / 2, color {"#000"}, true, color {"#000"});
+				aa::rr(g, br, bh / 2, bh / 2, color {"#000"}, true, color {"#000"});
 				g.string({br.x + zs(6), br.y + zs(2)}, text, colors::white);
 			};
 			badge(L"#" + nana::to_wstring(c.num), tr.x + zs(7), tr.y + zs(7), false);
@@ -1002,7 +990,7 @@ private:
 					const rectangle qr {text_x + text_w - qw, btn_y, static_cast<unsigned>(qw), static_cast<unsigned>(btn_h)};
 					const bool qhov {hover_btn == i * keys_per_card + 1};
 					const bool primary {c.quality_custom};
-					g.round_rectangle(qr, btn_h / 2, btn_h / 2, primary || qhov ? accent : line_clr, true, primary ? accent : (qhov ? fill.blend(accent, .15) : fill));
+					aa::rr(g, qr, btn_h / 2, btn_h / 2, primary || qhov ? accent : line_clr, true, primary ? accent : (qhov ? fill.blend(accent, .15) : fill));
 					g.string({qr.x + bpad, qr.y + (btn_h - small_lh) / 2}, qlabel, primary ? on_accent : text_fg);
 					buttons[i * keys_per_card + 1] = qr;
 				}
@@ -1024,8 +1012,8 @@ private:
 				{
 					const int bh {zs(3)};
 					const rectangle track {x + R, body_bottom - zs(6), static_cast<unsigned>(std::max(1, geo.card_w - 2 * R)), static_cast<unsigned>(bh)};
-					g.round_rectangle(track, 1, 1, line_clr, true, line_clr);
-					g.round_rectangle(rectangle {track.x, track.y, static_cast<unsigned>(std::max(1.0, track.width * std::clamp(pct, 0.0, 100.0) / 100.0)), track.height}, 1, 1, sclr, true, sclr);
+					aa::rr(g, track, 1, 1, line_clr, true, line_clr);
+					aa::rr(g, rectangle {track.x, track.y, static_cast<unsigned>(std::max(1.0, track.width * std::clamp(pct, 0.0, 100.0) / 100.0)), track.height}, 1, 1, sclr, true, sclr);
 				}
 			}
 
@@ -1042,11 +1030,11 @@ private:
 				const bool fhov {hover_btn == i * keys_per_card};
 				const color pborder {fdrop || custom || fhov ? accent : line_clr};
 				const color pfill {fdrop || fhov ? fill.blend(accent, .15) : (dark ? fill.blend(colors::black, .45) : fill.blend(colors::white, .5))};
-				g.round_rectangle(pr, ph / 2, ph / 2, pborder, true, pfill);
+				aa::rr(g, pr, ph / 2, ph / 2, pborder, true, pfill);
 				const color icon_clr {custom || fdrop ? accent : dim_fg};
 				const int iw {zs(14)}, ih {zs(10)}, ix {pr.x + zs(12)}, iy {pr.y + (ph - ih) / 2};
 				g.rectangle(rectangle {ix, iy, static_cast<unsigned>(iw / 2), static_cast<unsigned>(zs(3))}, true, icon_clr);
-				g.round_rectangle(rectangle {ix, iy + zs(2), static_cast<unsigned>(iw), static_cast<unsigned>(ih - zs(2))}, 2, 2, icon_clr, true, icon_clr);
+				aa::rr(g, rectangle {ix, iy + zs(2), static_cast<unsigned>(iw), static_cast<unsigned>(ih - zs(2))}, 2, 2, icon_clr, true, icon_clr);
 				const int lx {ix + iw + zs(8)};
 				const std::wstring prefix {fdrop ? L"Drop here to use this folder:  " : (custom ? L"" : L"Default:  ")};
 				const std::wstring label {fit(g, prefix + c.folder, pr.x + static_cast<int>(pr.width) - ppad - lx)};
@@ -1062,7 +1050,7 @@ private:
 				const auto ext {g.text_extent_size(t)};
 				const int bw {static_cast<int>(ext.width) + zs(20)}, bh {static_cast<int>(ext.height) + zs(10)};
 				const rectangle br {x + (geo.card_w - bw) / 2, y + (geo.body_h - bh) / 2, static_cast<unsigned>(bw), static_cast<unsigned>(bh)};
-				g.round_rectangle(br, bh / 2, bh / 2, accent, true, accent);
+				aa::rr(g, br, bh / 2, bh / 2, accent, true, accent);
 				g.string({br.x + zs(10), br.y + zs(5)}, t, on_accent);
 			}
 
@@ -1077,7 +1065,7 @@ private:
 			const std::wstring t {L"Move to a group"};
 			const auto ext {g.text_extent_size(t)};
 			const rectangle br {drag_pos.x + zs(14), drag_pos.y + zs(14), ext.width + zs(16), ext.height + zs(8)};
-			g.round_rectangle(br, br.height / 2, br.height / 2, text_fg, true, text_fg);
+			aa::rr(g, br, br.height / 2, br.height / 2, text_fg, true, text_fg);
 			g.string({br.x + zs(8), br.y + zs(4)}, t, bg);
 		}
 
@@ -1099,7 +1087,7 @@ private:
 			const int bar_y {zs(4) + (track_h - bar_h) * offset / std::max(1, total - view_h)};
 			const int bw {zs(4)};
 			const color bar_clr {dark ? bg.blend(colors::white, .35) : bg.blend(colors::black, .35)};
-			g.round_rectangle(rectangle {static_cast<int>(size().width) - bw - zs(3), bar_y, static_cast<unsigned>(bw), static_cast<unsigned>(bar_h)},
+			aa::rr(g, rectangle {static_cast<int>(size().width) - bw - zs(3), bar_y, static_cast<unsigned>(bw), static_cast<unsigned>(bar_h)},
 				2, 2, bar_clr, true, bar_clr);
 		}
 	}

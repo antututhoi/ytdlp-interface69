@@ -1,4 +1,5 @@
-﻿#include "widgets.hpp"
+﻿#include "aa.hpp"
+#include "widgets.hpp"
 #include "util.hpp"
 #include <codecvt>
 #include <Windows.h>
@@ -327,7 +328,7 @@ bool Button::btn_bg::draw(nana::paint::graphics &g, const nana::color &bg,
 				under = nana::api::bgcolor(parent);
 		g.rectangle(r, true, under);
 		const unsigned rad {(std::min)(r.height / 2, 18u)}; // 69 v2.20: pill shaped buttons
-		g.round_rectangle(r, rad, rad, edge, true, fill);
+		aa::rr(g, r, rad, rad, edge, true, fill);
 	}
 
 	// 69: flat icon in the accent colour, left of the (centered) caption
@@ -361,7 +362,7 @@ bool Button::btn_bg::draw(nana::paint::graphics &g, const nana::color &bg,
 			auto ln = [&](int x1, int y1, int x2, int y2) { g.line(point {x1, y1}, point {x2, y2}, ic); };
 			auto box = [&](int x, int y, int w, int h, bool solid, unsigned rad)
 			{
-				g.round_rectangle(rectangle {x, y, static_cast<unsigned>((std::max)(1, w)), static_cast<unsigned>((std::max)(1, h))}, rad, rad, ic, solid, solid ? ic : fill);
+				aa::rr(g, rectangle {x, y, static_cast<unsigned>((std::max)(1, w)), static_cast<unsigned>((std::max)(1, h))}, rad, rad, ic, solid, solid ? ic : fill);
 			};
 			switch(kind)
 			{

@@ -246,6 +246,7 @@
     <ClInclude Include="resource.h" />
     <ClInclude Include="subclass.hpp" />
     <ClInclude Include="settings_view.hpp" />
+    <ClInclude Include="aa.hpp" />
     <ClInclude Include="themed_form.hpp" />
     <ClInclude Include="types.hpp" />
     <ClInclude Include="util.hpp" />

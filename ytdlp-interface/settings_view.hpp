@@ -1,4 +1,5 @@
 #pragma once
+#include "aa.hpp"
 #include <functional>
 #include <string>
 #include <vector>
@@ -442,7 +443,7 @@ private:
 		auto rr = [&](const rectangle &r, int rad, const color &border, bool solid, const color &fill)
 		{
 			const rectangle d {r.x, r.y - offset, r.width, r.height};
-			g.round_rectangle(d, rad, rad, border, solid, fill);
+			aa::rr(g, d, rad, rad, border, solid, fill);
 		};
 		auto fit = [&](const std::wstring &s, int maxw) -> std::wstring
 		{
@@ -950,7 +951,7 @@ private:
 			const int track_h {view_h - S(8)};
 			const int bar_h {std::max(S(30), track_h * view_h / content_h)};
 			const int bar_y {S(4) + (track_h - bar_h) * offset / std::max(1, content_h - view_h)};
-			g.round_rectangle(rectangle {W - S(7), bar_y, static_cast<unsigned>(S(4)), static_cast<unsigned>(bar_h)}, 2, 2, outline, true, outline);
+			aa::rr(g, rectangle {W - S(7), bar_y, static_cast<unsigned>(S(4)), static_cast<unsigned>(bar_h)}, 2, 2, outline, true, outline);
 		}
 	}
 
@@ -1058,7 +1059,7 @@ private:
 			const int pw {util::scale(56)}, ph {util::scale(32)};
 			const rectangle pill {(W - pw) / 2, y + util::scale(4), static_cast<unsigned>(pw), static_cast<unsigned>(ph)};
 			if(on || hv)
-				g.round_rectangle(pill, ph / 2, ph / 2, on ? tonal : bg.blend(text, .08), true, on ? tonal : bg.blend(text, .08));
+				aa::rr(g, pill, ph / 2, ph / 2, on ? tonal : bg.blend(text, .08), true, on ? tonal : bg.blend(text, .08));
 			g.typeface(fi);
 			const std::wstring ic(1, dests[n].icon);
 			const auto e {g.text_extent_size(ic)};

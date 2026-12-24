@@ -4,6 +4,7 @@
 // Extra options from YTDLnis: embed metadata, square cover, description file, audio format + quality,
 // audio language, fragments, retries, IPv4, download archive, scheduled start / end.
 
+#include "../aa.hpp"
 #include "../gui.hpp"
 #include "../settings_view.hpp"
 #include <regex>
@@ -775,11 +776,11 @@ void GUI::fm_settings()
 				auto mini = [&](const nana::rectangle &w, const nana::color &bg, const nana::color &card, const nana::color &line)
 				{
 					const int u {util::scale(1)};
-					g.round_rectangle(w, util::scale(10), util::scale(10), line, true, bg);
+					aa::rr(g, w, util::scale(10), util::scale(10), line, true, bg);
 					// rail
-					g.round_rectangle(nana::rectangle {w.x + 6 * u, w.y + 8 * u, static_cast<unsigned>(10 * u), static_cast<unsigned>(10 * u)}, 5 * u, 5 * u, acc, true, acc);
+					aa::rr(g, nana::rectangle {w.x + 6 * u, w.y + 8 * u, static_cast<unsigned>(10 * u), static_cast<unsigned>(10 * u)}, 5 * u, 5 * u, acc, true, acc);
 					for(int k {0}; k < 2; k++)
-						g.round_rectangle(nana::rectangle {w.x + 6 * u, w.y + (24 + k * 14) * u, static_cast<unsigned>(10 * u), static_cast<unsigned>(8 * u)}, 4 * u, 4 * u, line, true, line);
+						aa::rr(g, nana::rectangle {w.x + 6 * u, w.y + (24 + k * 14) * u, static_cast<unsigned>(10 * u), static_cast<unsigned>(8 * u)}, 4 * u, 4 * u, line, true, line);
 					// cards
 					const int cx {w.x + 24 * u}, cw {static_cast<int>(w.width) - 30 * u};
 					for(int k {0}; k < 2; k++)
@@ -787,9 +788,9 @@ void GUI::fm_settings()
 						const int cy {w.y + (8 + k * 22) * u};
 						if(cy + 18 * u > w.y + static_cast<int>(w.height))
 							break;
-						g.round_rectangle(nana::rectangle {cx, cy, static_cast<unsigned>(std::max(10, cw)), static_cast<unsigned>(18 * u)}, 6 * u, 6 * u, card, true, card);
-						g.round_rectangle(nana::rectangle {cx + 6 * u, cy + 6 * u, static_cast<unsigned>(std::max(4, cw / 3)), static_cast<unsigned>(6 * u)}, 3 * u, 3 * u, line, true, line);
-						g.round_rectangle(nana::rectangle {cx + cw - 22 * u, cy + 5 * u, static_cast<unsigned>(16 * u), static_cast<unsigned>(8 * u)}, 4 * u, 4 * u, acc, true, acc);
+						aa::rr(g, nana::rectangle {cx, cy, static_cast<unsigned>(std::max(10, cw)), static_cast<unsigned>(18 * u)}, 6 * u, 6 * u, card, true, card);
+						aa::rr(g, nana::rectangle {cx + 6 * u, cy + 6 * u, static_cast<unsigned>(std::max(4, cw / 3)), static_cast<unsigned>(6 * u)}, 3 * u, 3 * u, line, true, line);
+						aa::rr(g, nana::rectangle {cx + cw - 22 * u, cy + 5 * u, static_cast<unsigned>(16 * u), static_cast<unsigned>(8 * u)}, 4 * u, 4 * u, acc, true, acc);
 					}
 				};
 				const nana::color lbg {"#f4f3f8"}, lcard {"#ffffff"}, lline {"#d8d6e0"},
