@@ -75,7 +75,7 @@ public:
 	std::function<void(const std::wstring &, int x, int y)> on_group_folder_click, on_group_context;
 	std::function<void(size_t, int chip, int x, int y)> on_sub_click;     // chip = index into card_t::subs, -1 = "more"
 	std::function<void()> on_collapse_changed;
-	std::function<bool(size_t)> show;                                     // 69 v2.22: filter (empty = show all)                            // a group was folded / unfolded
+	std::function<bool(size_t)> filter;                                   // 69 v2.22: filter (empty = show all)                            // a group was folded / unfolded
 
 	// 69: card size (0.55 .. 1.0) and folded groups (only the header is shown)
 	std::set<std::wstring> collapsed;
@@ -508,7 +508,7 @@ private:
 		std::map<std::wstring, std::vector<size_t>> members;
 		for(size_t i {0}; i < n; i++)
 		{
-			if(show && !show(i))
+			if(filter && !filter(i))
 				continue;
 			const auto grp {group_of ? group_of(i) : std::wstring {}};
 			if(grp.empty())

@@ -2173,7 +2173,7 @@ void GUI::make_main_rail()
 			lbq.auto_draw(true);
 		}
 	};
-	tgrid.show = [this](size_t i)
+	tgrid.filter = [this](size_t i)
 	{
 		if(queue_filter < 0)
 			return true;
