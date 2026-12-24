@@ -133,6 +133,15 @@ struct settings_t
 	bool cb_auto_split {true}, cb_translate_titles {false}, cb_auto_subs {true};
 	int card_zoom {100};                       // card size in the thumbnail view, 55..100 %
 	std::set<std::wstring> collapsed_groups;   // groups shown folded (header only)
+	// 69 v2.21: new options (settings window redesign, ideas from YTDLnis)
+	bool cb_embed_meta {false}, cb_square_cover {false}, cb_write_desc {false}, cb_ipv4 {false}, cb_archive {false},
+		cb_schedule {false}, cb_sched_end {false}, cb_sched_stop {false};
+	int audio_conv {0};      // "Convert audio" format: 0 mp3, 1 m4a, 2 opus, 3 flac, 4 wav, 5 best (keep the source codec)
+	int audio_kbps {0};      // 0 best (VBR 0), 1 320k, 2 256k, 3 192k, 4 128k
+	int frag_threads {1};    // -N, 1 = yt-dlp default
+	int retries {10};        // -R and --fragment-retries, 10 = yt-dlp default
+	std::string audio_lang;  // preferred audio track language ("" = any)
+	std::string sched_start {"01:00"}, sched_end {"07:00"};
 	nana::rectangle winrect;
 	int dpi {96};
 	int embed_thumb_w {320}, embed_thumb_h {240}; // max size of the embedded cover art, 0 = keep original

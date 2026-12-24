@@ -63,7 +63,7 @@ private:
 		thr_qitem_data, thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
-	const std::string ver_tag {"v2.20.1"}, title {"69-ytdlp-interface " + ver_tag/*.substr(0, 5)*/};
+	const std::string ver_tag {"v2.21.0"}, title {"69-ytdlp-interface " + ver_tag/*.substr(0, 5)*/};
 	const unsigned MINW {640}, MINH {480}; // min client area size
 	nana::drawerbase::listbox::item_proxy *last_selected {nullptr};
 	nana::timer tmsg, tqueue, t_load_qitem_data, t_url_flash;
@@ -126,6 +126,7 @@ private:
 		bool btnfmt_visible() { return pgui->get_place().field_visible("btn_ytfmtlist"); }
 		fs::path file_path();
 		bool using_custom_fmt() { return cbargs && argset.find("-f ") != -1; }
+		bool archive_skip {false}; // 69 v2.21: yt-dlp said "already recorded in the archive"
 		int playlist_selected();
 		bool vidinfo_contains(std::string key);
 		void apply_playsel_string();
@@ -358,7 +359,15 @@ private:
 	void updater_update_deno(themed_form &parent);
 	void updater_update_misc(bool ytdlp, fs::path target = "");
 	bool updater_check_paths(bool ffmpeg_only);
-	void fm_settings();
+	void fm_settings();          // 69 v2.21: new Material-style settings (forms/form_settings_m3.cpp)
+	void fm_settings_classic();  // the original settings window
+	fs::path archive_path() const { return confpath.parent_path() / "download-archive.txt"; } // 69 v2.21
+	void update_cbmp3_caption(); // 69 v2.21: "Convert audio to MP3 / M4A / ..."
+	// 69 v2.21: start the queue at a set time, stop starting new items after the end time
+	nana::timer sched_timer;
+	int sched_started_day {-1}, sched_stopped_day {-1};
+	void sched_tick();
+	bool sched_blocked();
 	void fm_settings_info(nana::window owner);
 	void fm_changes(nana::window parent);
 	void fm_json();

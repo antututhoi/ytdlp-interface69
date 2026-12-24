@@ -725,6 +725,22 @@ void settings_t::to_json(nlohmann::json &j) const
 	j["cb_translate_titles"] = cb_translate_titles;
 	j["cb_auto_subs"] = cb_auto_subs;
 	j["card_zoom"] = card_zoom;
+	// 69 v2.21
+	j["cb_embed_meta"] = cb_embed_meta;
+	j["cb_square_cover"] = cb_square_cover;
+	j["cb_write_desc"] = cb_write_desc;
+	j["cb_ipv4"] = cb_ipv4;
+	j["cb_archive"] = cb_archive;
+	j["cb_schedule"] = cb_schedule;
+	j["cb_sched_end"] = cb_sched_end;
+	j["cb_sched_stop"] = cb_sched_stop;
+	j["audio_conv"] = audio_conv;
+	j["audio_kbps"] = audio_kbps;
+	j["frag_threads"] = frag_threads;
+	j["retries"] = retries;
+	j["audio_lang"] = audio_lang;
+	j["sched_start"] = sched_start;
+	j["sched_end"] = sched_end;
 	j["collapsed_groups"] = nlohmann::json::array();
 	for(const auto &g : collapsed_groups)
 		j["collapsed_groups"].push_back(to_utf8(g));
@@ -902,6 +918,25 @@ void settings_t::from_json(const nlohmann::json &j)
 		cb_auto_subs = j["cb_auto_subs"];
 	if(j.contains("card_zoom") && j["card_zoom"].is_number_integer())
 		card_zoom = std::clamp(j["card_zoom"].get<int>(), 55, 100);
+	// 69 v2.21
+	auto get_b = [&j](const char *k, bool &v) { if(j.contains(k) && j[k].is_boolean()) v = j[k].get<bool>(); };
+	auto get_i = [&j](const char *k, int &v, int lo, int hi) { if(j.contains(k) && j[k].is_number_integer()) v = std::clamp(j[k].get<int>(), lo, hi); };
+	auto get_s = [&j](const char *k, std::string &v) { if(j.contains(k) && j[k].is_string()) v = j[k].get<std::string>(); };
+	get_b("cb_embed_meta", cb_embed_meta);
+	get_b("cb_square_cover", cb_square_cover);
+	get_b("cb_write_desc", cb_write_desc);
+	get_b("cb_ipv4", cb_ipv4);
+	get_b("cb_archive", cb_archive);
+	get_b("cb_schedule", cb_schedule);
+	get_b("cb_sched_end", cb_sched_end);
+	get_b("cb_sched_stop", cb_sched_stop);
+	get_i("audio_conv", audio_conv, 0, 5);
+	get_i("audio_kbps", audio_kbps, 0, 4);
+	get_i("frag_threads", frag_threads, 1, 16);
+	get_i("retries", retries, 0, 50);
+	get_s("audio_lang", audio_lang);
+	get_s("sched_start", sched_start);
+	get_s("sched_end", sched_end);
 	if(j.contains("collapsed_groups") && j["collapsed_groups"].is_array())
 		for(const auto &g : j["collapsed_groups"])
 			if(g.is_string())

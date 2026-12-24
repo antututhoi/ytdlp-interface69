@@ -725,6 +725,11 @@ void GUI::make_form_bottom()
 	});
 	minilog_timer.start();
 
+	// 69 v2.21: scheduled start / end of the queue (checked every 15 seconds)
+	sched_timer.interval(std::chrono::seconds {15});
+	sched_timer.elapse([this] { sched_tick(); });
+	sched_timer.start();
+
 	com_rate.editable(false);
 	com_rate.push_back(" KB/s");
 	com_rate.push_back(" MB/s");
@@ -916,6 +921,7 @@ void GUI::make_form_bottom()
 	cbtime.check(conf.cbtime);
 	cbkeyframes.check(conf.cbkeyframes);
 	cbmp3.check(conf.cbmp3);
+	update_cbmp3_caption(); // 69 v2.21
 	cbargs.check(conf.cbargs);
 
 	cbtime.events().checked([&]

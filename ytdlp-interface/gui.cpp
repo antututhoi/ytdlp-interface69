@@ -413,8 +413,9 @@ bool GUI::process_queue_item(std::wstring url)
 			{
 				// per-item quality (side panel): 1 = best, 2..7 = max height, 8 = audio only
 				const int quality {bottom.quality};
+				const std::wstring alang {nana::to_wstring(conf.audio_lang)}; // 69 v2.21: preferred audio track language
 				if(quality == 8)
-					cmd += L" -f \"ba/b\"";
+					cmd += alang.empty() ? L" -f \"ba/b\"" : L" -f \"ba[language^=" + alang + L"]/ba/b\"";
 				if(quality == 0 && bottom.is_ytlink && conf.cb_premium && conf.pref_res <= 4 && (conf.pref_vcodec != 0 && conf.pref_vcodec != 3 || conf.pref_video == 2))
 				{
 					if(bottom.is_ytchan || bottom.is_yttab || bottom.is_ytplaylist)
@@ -457,6 +458,10 @@ bool GUI::process_queue_item(std::wstring url)
 
 				if(conf.pref_video == 3 && bottom.vidinfo_contains("vcodec") && bottom.vidinfo["vcodec"] != "none")
 					cmd += L" --remux-video mkv";
+
+				// 69 v2.21: pick the audio track in the preferred language when the video has several (falls back to any)
+				if(!alang.empty() && quality != 8 && cmd.find(L" -f ") == std::wstring::npos)
+					cmd += L" -f \"bv*+ba[language^=" + alang + L"]/bv*+ba/b\"";
 
 				std::wstring strpref {L" -S \""};
 				if(quality >= 2 && quality <= 7)
@@ -524,6 +529,25 @@ bool GUI::process_queue_item(std::wstring url)
 		const auto &argset {bottom.argset};
 		if(bottom.com_chap == 1 && argset.find("--embed-chapters") == -1)
 			cmd += L"--embed-chapters ";
+		// 69 v2.21: extra things written into / next to the file
+		if(conf.cb_embed_meta && argset.find("--embed-metadata") == -1 && argset.find("--add-metadata") == -1 && cmd.find(L"--embed-metadata") == std::wstring::npos)
+		{
+			cmd += L"--embed-metadata ";
+			if(bottom.com_chap == 0 && argset.find("--embed-chapters") == -1)
+				cmd += L"--no-embed-chapters "; // --embed-metadata would add the chapters too; respect "Chapters: ignore"
+			if(argset.find("--embed-info-json") == -1)
+				cmd += L"--no-embed-info-json ";
+		}
+		if(conf.cb_write_desc && argset.find("--write-description") == -1)
+			cmd += L"--write-description ";
+		if(conf.frag_threads > 1 && argset.find("-N ") == -1 && argset.find("--concurrent-fragments") == -1)
+			cmd += L"-N " + std::to_wstring(conf.frag_threads) + L" ";
+		if(conf.retries != 10 && argset.find("-R ") == -1 && argset.find("--retries") == -1)
+			cmd += L"-R " + std::to_wstring(conf.retries) + L" --fragment-retries " + std::to_wstring(conf.retries) + L" ";
+		if(conf.cb_ipv4 && argset.find("--force-ipv4") == -1 && argset.find("-4 ") == -1)
+			cmd += L"--force-ipv4 ";
+		if(conf.cb_archive && argset.find("--download-archive") == -1)
+			cmd += L"--download-archive \"" + archive_path().wstring() + L"\" ";
 		// 69: subtitles picked on the card (or picked automatically) are embedded even when the checkbox is off
 		const bool picked_subs {conf.cb_auto_subs && !bottom.sub_langs.empty() && !bottom.is_playlist()};
 		if((bottom.cbsubs || picked_subs) && argset.find("--embed-subs") == -1)
@@ -543,12 +567,26 @@ bool GUI::process_queue_item(std::wstring url)
 		{
 			cmd += L"--embed-thumbnail ";
 			// shrink the cover art to fit inside the configured size (keeps the aspect ratio)
-			if(conf.embed_thumb_w > 0 && conf.embed_thumb_h > 0 && argset.find("ThumbnailsConvertor") == -1)
+			// 69 v2.21: square cover (center crop) for audio files, like a music album cover
+			const bool audio_file {bottom.cbmp3 || bottom.quality == 8 || (bottom.use_strfmt && bottom.fmt1.empty() && !bottom.fmt2.empty())};
+			const bool square {conf.cb_square_cover && audio_file};
+			const bool scale {conf.embed_thumb_w > 0 && conf.embed_thumb_h > 0};
+			if((scale || square) && argset.find("ThumbnailsConvertor") == -1)
 			{
-				const auto w {std::to_wstring(conf.embed_thumb_w)}, h {std::to_wstring(conf.embed_thumb_h)};
+				std::wstring vf;
+				if(square) // no commas inside the expression, so it chains safely with the scale filter
+					vf = L"crop=(iw+ih-abs(iw-ih))/2:(iw+ih-abs(iw-ih))/2";
+				if(scale)
+				{
+					const auto w {std::to_wstring(conf.embed_thumb_w)}, h {std::to_wstring(conf.embed_thumb_h)};
+					const auto side {std::to_wstring(std::min(conf.embed_thumb_w, conf.embed_thumb_h))};
+					if(!vf.empty())
+						vf += L",scale=" + side + L":" + side; // square cover keeps square: shorter side of the box
+					else vf = L"scale=" + w + L":" + h + L":force_original_aspect_ratio=decrease";
+				}
 				if(argset.find("--convert-thumbnails") == -1)
 					cmd += L"--convert-thumbnails jpg ";
-				cmd += L"--postprocessor-args \"ThumbnailsConvertor+ffmpeg_o:-vf scale=" + w + L":" + h + L":force_original_aspect_ratio=decrease\" ";
+				cmd += L"--postprocessor-args \"ThumbnailsConvertor+ffmpeg_o:-vf " + vf + L"\" ";
 			}
 		}
 		if(bottom.cbtime && argset.find("--no-mtime") == -1)
@@ -567,9 +605,12 @@ bool GUI::process_queue_item(std::wstring url)
 			cmd += L"-r " + tbrate.caption_wstring() + (com_rate.option() ? L"M " : L"K ");
 		if(bottom.cbmp3 && argset.find("--audio-format") == -1)
 		{
-			cmd += L"-x --audio-format mp3 ";
-			if(argset.find("--audio-quality") == -1) 
-				L"--audio-quality 0 ";
+			// 69 v2.21: chosen format and quality (the old --audio-quality line was never added to the command)
+			static const wchar_t *afmt[] {L"mp3", L"m4a", L"opus", L"flac", L"wav", L"best"};
+			static const wchar_t *aq[] {L"0", L"320K", L"256K", L"192K", L"128K"};
+			cmd += L"-x --audio-format " + std::wstring {afmt[std::clamp(conf.audio_conv, 0, 5)]} + L" ";
+			if(argset.find("--audio-quality") == -1 && conf.audio_conv <= 2)
+				cmd += L"--audio-quality " + std::wstring {aq[std::clamp(conf.audio_kbps, 0, 4)]} + L" ";
 		}
 		if(bottom.com_chap == 2 && argset.find("--split-chapters") == -1)
 			cmd += L"--split-chapters -o chapter:\"" + bottom.outpath.wstring() + L"\\%(title)s - %(section_number)s -%(section_title)s.%(ext)s\" ";
@@ -894,6 +935,8 @@ bool GUI::process_queue_item(std::wstring url)
 						if(text.find("[download]") == 0)
 						{
 							auto pos {text.find("has already been downloaded")};
+							if(text.find("has already been recorded in the archive") != -1) // 69 v2.21
+								bottom.archive_skip = true;
 							if(pos != -1)
 							{
 								try { bottom.download_path = fs::u8path(text.substr(11, pos - 2)); }
@@ -969,6 +1012,7 @@ bool GUI::process_queue_item(std::wstring url)
 			applog::write("download", L"checking folder and existing file <- " + url);
 			// don't start when the folder can't be reached or the video is already there
 			std::string skip_reason;
+			bottom.archive_skip = false; // 69 v2.21
 			fs::path existing;
 			{
 				std::error_code ec;
@@ -1068,6 +1112,11 @@ bool GUI::process_queue_item(std::wstring url)
 							}
 						}
 					}
+				}
+				else if(bottom.archive_skip && !bottom.is_playlist()) // 69 v2.21: skipped because it is in the download archive
+				{
+					applog::write("download", "skipped, already in the download archive <- " + nana::to_utf8(url));
+					lbq.set_line_text(url, {"", "", "already downloaded", "", "", "", ""});
 				}
 				else lbq.set_line_text(url, {"", "", "done", "", "", "", ""});
 
@@ -1314,6 +1363,8 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 					cookies = L" --cookies-from-browser " + com_cookies_options[conf.com_cookies] + nana::to_wstring(conf.cookie_options) + L" ";
 				else if(conf.cb_cookies && !conf.cookies_path.empty())
 					cookies = L" --cookies \"" + conf.cookies_path.wstring() + L"\" ";
+				if(conf.cb_ipv4) // 69 v2.21
+					cookies += L" --force-ipv4 ";
 
 				std::string media_info, media_website {"---"}, media_title, format_id {"---"}, format_note {"---"}, ext {"---"}, filesize {"---"};
 				auto json_error = [&](const nlohmann::detail::exception &e)
@@ -1503,7 +1554,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 					if(bottom.is_ytplaylist)
 						cmd = L" --no-warnings --flat-playlist -J " + cookies + L"\"" + url + L'\"';
 					if(conf.cb_proxy && !conf.proxy.empty())
-						cmd += L" --proxy " + conf.proxy + cmd;
+						cmd = L" --proxy " + conf.proxy + cmd; // 69 v2.21: was "cmd +=", which repeated the whole command
 					bottom.cmdinfo = conf.ytdlp_path.filename().wstring() + cmd;
 					media_info = util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info);
 					if(bottoms.contains(url))
@@ -2538,7 +2589,7 @@ unsigned GUI::start_next_urls(std::wstring current_url)
 	using index_pair = drawerbase::listbox::index_pair;
 	unsigned urls_started {0};
 
-	if(autostart_next_item)
+	if(autostart_next_item && !sched_blocked()) // 69 v2.21: not outside the scheduled hours
 	{
 		auto items_currently_downloading {0};
 

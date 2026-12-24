@@ -213,6 +213,7 @@
     <ClCompile Include="forms\form_playlist.cpp" />
     <ClCompile Include="forms\form_sections.cpp" />
     <ClCompile Include="forms\form_settings.cpp" />
+    <ClCompile Include="forms\form_settings_m3.cpp" />
     <ClCompile Include="forms\form_subs.cpp" />
     <ClCompile Include="forms\form_suspend.cpp" />
     <ClCompile Include="gui.cpp" />
@@ -244,6 +245,7 @@
     <ClInclude Include="progress_ex.hpp" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="subclass.hpp" />
+    <ClInclude Include="settings_view.hpp" />
     <ClInclude Include="themed_form.hpp" />
     <ClInclude Include="types.hpp" />
     <ClInclude Include="util.hpp" />

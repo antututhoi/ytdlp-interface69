@@ -15,7 +15,8 @@ public:
 	}
 };
 
-void GUI::fm_settings()
+// 69 v2.21: the old settings window, still reachable from Settings > About > Classic settings window
+void GUI::fm_settings_classic()
 {
 	using widgets::theme;
 	static std::string start_page {"ytdlp"};
