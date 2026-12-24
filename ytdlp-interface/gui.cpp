@@ -2038,6 +2038,8 @@ bool GUI::apply_theme(bool dark)
 		catch(...) {}
 	}
 
+	queue_panel.bgcolor(theme::fmbg); // 69 v2.21: the bar above the queue (button corners take this colour)
+
 	const auto &text {outbox.current_buffer()};
 	if(!text.empty())
 	{

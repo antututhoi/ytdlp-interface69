@@ -923,21 +923,12 @@ Slider::Slider(nana::window parent) : slider {parent}
 
 void Slider::refresh_theme()
 {
-	if(theme::is_dark())
-	{
-		scheme().color_adorn = scheme().color_slider = nana::color {"#a8967a"};
-		scheme().color_slider_highlighted = nana::colors::dark_goldenrod;
-		scheme().color_vernier_text = nana::colors::white;
-		scheme().color_vernier = nana::colors::brown;
-	}
-	else
-	{
-		scheme().color_adorn = nana::color {"#3da3ce"};
-		scheme().color_slider = nana::color {"#287DA2"};
-		scheme().color_slider_highlighted = nana::color {"#287DA2"};
-		scheme().color_vernier_text = nana::colors::white;
-		scheme().color_vernier = nana::colors::dark_green;
-	}
+	// 69 v2.21: accent coloured slider (was brown / blue)
+	scheme().color_adorn = theme::nimbus;
+	scheme().color_slider = theme::nimbus;
+	scheme().color_slider_highlighted = theme::is_dark() ? theme::nimbus.blend(nana::colors::white, .25) : theme::nimbus.blend(nana::colors::black, .2);
+	scheme().color_vernier_text = nana::colors::white;
+	scheme().color_vernier = theme::nimbus.blend(nana::colors::black, .35);
 }
 
 
